@@ -13,7 +13,7 @@ WebSocket client, reconnecting and isomorphic. A simple implementation.
 
 ## Installation and usage
 
-Install with `yarn add forever-websocket` or `npm install forever-websocket`.
+Install with `npm install forever-websocket`.
 
 On Node.js 22.13.0 or later, use the named ESM export:
 
@@ -181,5 +181,6 @@ It is emitted when the connection was not established within `options.connectTim
 
 ## Development
 
-Use the project's Yarn version to install dependencies with `yarn install`,
-then run `yarn test`. The tests run directly against the source.
+Run `npm ci` to install dependencies and `npm test` to test the source.
+Use `npm pack --dry-run` to inspect the package contents. `npm publish` runs the
+test suite before publishing.

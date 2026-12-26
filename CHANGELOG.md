@@ -18,7 +18,7 @@
 ### Added
 * `options.connectTimeout` and the `connectTimeout` event. A connection which is not established in time is closed and a reconnect is attempted (if reconnection is enabled).
 * `connect()` is now a no-op while the connection is `CONNECTING`; use `refresh()` to force a new connection.
-* `test/` suite using the built-in `node:test` runner (`yarn test`), and a post-build step which makes the emitted CommonJS entry point resolvable.
+* `test/` suite using the built-in `node:test` runner, and a post-build step which makes the emitted CommonJS entry point resolvable.
 
 ### Changed
 * The declared Node.js requirement is now `>=18` (it previously said `>=10`, which the source never supported).

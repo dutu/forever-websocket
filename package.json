@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "prepublishOnly": "yarn test"
+    "prepublishOnly": "npm test"
   },
   "files": [
     "src"
@@ -32,7 +32,6 @@
   "engines": {
     "node": ">=22.13.0"
   },
-  "packageManager": "yarn@4.19.0",
   "dependencies": {
     "eventemitter3": "^5.0.4",
     "isomorphic-ws": "^5.0.0",

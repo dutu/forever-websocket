@@ -1,11 +1,37 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+### Breaking Changes
+* Node.js 22.13.0 or later is now required.
+* The package is now distributed as native ESM. The Babel toolchain, generated CommonJS build, and separate browser shim have been removed. CommonJS consumers on Node.js 22.13.0 or later load the named export through Node.js's native ESM support.
+* Browser consumers must replace the previous default import, which exposed the underlying WebSocket constructor, with the named `ForeverWebSocket` export.
+
+### Added
+* Full browser `EventTarget` support, including `onopen`, `onmessage`, `onerror`, and `onclose` handlers; `EventListener` objects; `{ once }`, `{ capture }`, and `{ signal }` listener options; `dispatchEvent()`; and preservation of event handlers and `binaryType` across reconnects.
+* `removeAllListeners([eventName])`, which removes client listeners from the current socket and all future connections without removing the client's internal WebSocket handlers.
+* Package-level tests that install the generated tarball and verify both ESM and CommonJS exports, plus a GitHub Actions matrix covering the minimum supported Node.js version through Node.js 26.
+
+### Changed
+* `connect()` now tracks a specific connection attempt and resolves after socket setup or when that attempt is cancelled, including while an asynchronous `createWebSocket` factory is pending.
+* `options.connectTimeout` now covers both `createWebSocket` and the WebSocket handshake. A timed-out socket is detached before retrying so late events cannot affect its replacement.
+* `send()` passes binary payloads directly to the transport and only serializes other objects as JSON.
+* Binary and browser events are delivered through the same listener registration system as Node.js transport events, with listener identity, capture, duplicate registration, and one-shot semantics preserved across reconnects.
+* Updates to reconnect options preserve a pending retry and apply the new settings to subsequent delays.
+* The test suite now includes real WebSocket integration tests and uses npm instead of Yarn.
 
 ### Fixed
-* A socket which exceeds `connectTimeout` is detached before retrying, so its late events cannot reach listeners after a replacement connects.
-* Calling `connect()` manually during reconnect backoff now cancels the pending retry and resets its retry state.
-* Closed and superseded sockets now release both internal connection handlers and application listener registrations.
+* Rejected Node.js WebSocket handshakes now close and retry even when the application has no `error` listener.
+* Reconnect retry numbers and `reconnected` events are emitted reliably, with each event reporting the last successful connection time. This also applies when a factory returns an already-open socket.
+* Randomized reconnect delays are now kept within `maxDelay`.
+* Scheduled retries and pending `connectTimeout` deadlines keep the Node.js process alive until they complete or are cancelled.
+* Calling `connect()` during reconnect backoff cancels the pending retry and resets the backoff. Calling `connect()` after `close()` or `terminate()` restarts retries after a failed first attempt.
+* Duplicate `connect()` calls no longer invoke a pending socket factory more than once, and late factory results or rejections cannot disrupt a newer connection.
+* `close()` and `terminate()` cancel pending factories, resolve the associated `connect()` promise, and close or terminate sockets returned after cancellation.
+* Inactivity timeouts can start a retry while an old socket is still closing; the old socket is detached and its eventual `close` event cannot schedule a duplicate retry.
+* Closed and superseded sockets release their internal connection handlers and application listener registrations.
+* Throwing event listeners no longer prevent reconnect scheduling, socket cleanup, or other recovery actions.
+* `addEventListener()` abort signals remove only their registration from the client, the current socket, and future sockets.
 
 ## 1.1.0
 

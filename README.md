@@ -30,8 +30,9 @@ In CommonJS, Node.js loads the same class through its native ESM support:
 const { ForeverWebSocket } = require('forever-websocket')
 ```
 
-Browser bundlers that honor the `browser` field use the same named import and
-select the browser's native WebSocket as the underlying transport.
+Browser bundlers that honor the `browser` field published by the
+`isomorphic-ws` dependency use the same named import and select the browser's
+native WebSocket as the underlying transport.
 For browser socket events such as `open` and `message`, use
 `addEventListener()`, `on()`, `once()`, or the corresponding `onopen` and
 `onmessage` properties. Event handler assignments take effect on the current
@@ -41,8 +42,14 @@ also carries over.
 ### Upgrading to v2
 
 Support for Node.js versions below 22.13.0 has been dropped. The package now
-ships native ESM. Browser consumers that used the previous default export must
-switch to the named `ForeverWebSocket` import.
+ships native ESM. The v2 browser entry exports the named `ForeverWebSocket`
+class and has no default export. In v1, the browser entry exported the
+underlying native WebSocket constructor as its default export. Browser
+consumers using that default must switch to the named import:
+
+```js
+import { ForeverWebSocket } from 'forever-websocket'
+```
 
 ## Constructor
 

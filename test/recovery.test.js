@@ -17,17 +17,18 @@ test('rejected handshakes close and retry without an error listener', { timeout:
       done(attempts > 2, 403)
     },
   })
-  await once(server, 'listening')
-
-  const ws = new ForeverWebSocket(`ws://127.0.0.1:${server.address().port}`, {
-    reconnect: { initialDelay: 5, maxDelay: 5, randomizeDelay: false },
-  })
+  let ws
   t.after(() => {
-    ws.terminate()
+    ws?.terminate()
     for (const client of server.clients) {
       client.terminate()
     }
     return new Promise((resolve) => server.close(resolve))
+  })
+  await once(server, 'listening')
+
+  ws = new ForeverWebSocket(`ws://127.0.0.1:${server.address().port}`, {
+    reconnect: { initialDelay: 5, maxDelay: 5, randomizeDelay: false },
   })
   const closeCodes = []
   const retries = []

@@ -19,6 +19,6 @@ export function runScenario(scenarioFileName) {
   return execFileSync(
     process.execPath,
     [scenarioPath],
-    { cwd: projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    { cwd: projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 }
   )
 }

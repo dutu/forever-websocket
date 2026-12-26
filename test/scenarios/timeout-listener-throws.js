@@ -4,7 +4,6 @@
   `refresh()` still ran (the socket was closed).
 */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket } from '../helpers/fakeSocket.js'
 
@@ -36,5 +35,5 @@ await new Promise((resolve) => setTimeout(resolve, 80))
 
 assert.deepEqual(unexpectedErrors, [], 'only the throwing listener error is expected')
 assert.ok(socket.closedCount > 0, 'refresh() must run even though the timeout listener threw')
-fs.writeSync(1, `SCENARIO_OK timeout closedCount=${socket.closedCount}\n`)
-process.exit(0)
+ws.terminate()
+console.log(`SCENARIO_OK timeout closedCount=${socket.closedCount}`)

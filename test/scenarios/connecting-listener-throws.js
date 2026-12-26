@@ -3,7 +3,6 @@
   timer, so this scenario runs in its own process and asserts that `connect()` still ran.
 */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket } from '../helpers/fakeSocket.js'
 
@@ -37,8 +36,8 @@ await new Promise((resolve) => setTimeout(resolve, 20))
 sockets[0].simulateOpen()
 sockets[0].simulateClose()
 await new Promise((resolve) => setTimeout(resolve, 80))
+ws.terminate()
 
 assert.deepEqual(unexpectedErrors, [], 'only the throwing listener error is expected')
 assert.ok(createdCount > 1, 'reconnect must still run even though the connecting listener threw')
-fs.writeSync(1, `SCENARIO_OK connecting createdCount=${createdCount}\n`)
-process.exit(0)
+console.log(`SCENARIO_OK connecting createdCount=${createdCount}`)

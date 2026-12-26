@@ -1,4 +1,7 @@
 # forever-websocket
+
+[![CI](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml)
+
 WebSocket client, reconnecting and isomorphic. A simple implementation.
 
 ## Features
@@ -151,7 +154,9 @@ Passing `null` disables a feature: it stops and removes the corresponding manage
 ### Methods: `addListener(eventName, listener)` / `removeListener(eventName, listener)`
 Aliases of [`on()`](https://nodejs.org/api/events.html#emitteroneventname-listener) and [`off()`](https://nodejs.org/api/events.html#emitteroffeventname-listener) which also register the listener on the underlying WebSocket, so that it is attached again when the WebSocket is renewed at reconnect.
 
-Listeners registered with `on()` or `addEventListener()` are also carried across reconnects. A listener registered with `once()` or `addEventListener()` with `{ once: true }` stays registered until its first invocation, even if the socket reconnects first. Use `off()` to remove an individual listener.
+Listeners registered with `on()` or `addEventListener()` are also carried across reconnects. A listener registered with `once()` or `addEventListener()` with `{ once: true }` stays registered until its first invocation, even if the socket reconnects first.
+
+Each call to `on()` registers a separate listener, even when the callback is the same. Each call to `off(eventName, listener)` removes one registration.
 
 `removeEventListener(eventName, listener, options)` matches an `addEventListener()` registration by event name, callback, and capture value. Pass a boolean or an options object with a `capture` property. Capture defaults to `false`.
 
@@ -208,6 +213,15 @@ Fires when the connection deadline expires, including while the socket factory i
 
 ## Development
 
-Run `npm ci` to install dependencies and `npm test` to test the source.
-Use `npm pack --dry-run` to inspect the package contents. `npm publish` runs the
-test suite before publishing.
+Run the same checks as CI from the repository root.
+
+```sh
+npm ci
+npm test
+npm run test:package
+```
+
+`npm test` includes the WebSocket integration tests, which use local servers.
+`npm run test:package` lists the package contents with `npm pack --dry-run`,
+then installs the tarball in a temporary project and checks its ESM and
+CommonJS exports. `npm publish` runs the source test suite before publishing.

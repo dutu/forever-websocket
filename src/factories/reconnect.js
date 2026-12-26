@@ -38,7 +38,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   let lastConnectedMts
   let isStopped = false
   let retryNumber = 0
-  let previousDelay = 0
   let delay = 0
   let nextDelay = initialDelay
   let timeoutId = null
@@ -48,32 +47,28 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
    * @private
    */
   function scheduleNextConnect() {
+    if (isStopped || timeoutId !== null) return
+
+    const previousDelay = delay
     const getNextDelay = {
       fibonacci: () => delay + previousDelay,
       exponential: () => delay * _factor,
     }
 
     lastConnectedMts = Date.now()
-    isStopped = false
-    previousDelay = delay
     delay = nextDelay
     let randomizedDelay = Math.min(delay, _maxDelay)
     randomizedDelay = _randomizeDelay ? Math.round(randomizedDelay * (1 + Math.random() * 0.2)) : randomizedDelay
+    nextDelay = getNextDelay[_strategy]()
 
-
-    // The retry must be scheduled even if a `delay` listener throws
-    try {
-      callbackStartDelay(retryNumber + 1, randomizedDelay)
-    } finally {
-      timeoutId = setTimeout(() => {
-        retryNumber += 1
-        callbackStartConnect(retryNumber, lastConnectedMts)
-      }, randomizedDelay)
-      timeoutId.unref?.()
-
-      // calculate the delay for the next reconnect
-      nextDelay =  getNextDelay[_strategy]()
-    }
+    // Arm the timer before notifying listeners so they can cancel it.
+    timeoutId = setTimeout(() => {
+      timeoutId = null
+      retryNumber += 1
+      callbackStartConnect(retryNumber, lastConnectedMts)
+    }, randomizedDelay)
+    timeoutId.unref?.()
+    callbackStartDelay(retryNumber + 1, randomizedDelay)
   }
 
   /**
@@ -85,7 +80,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     clearTimeout(timeoutId)
     timeoutId = null
     retryNumber = 0
-    previousDelay = 0
     delay = 0
     nextDelay = _initialDelay
     lastConnectedMts = undefined
@@ -98,6 +92,7 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   function stop() {
     isStopped = true
     clearTimeout(timeoutId)
+    timeoutId = null
   }
 
   /**
@@ -128,7 +123,7 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   }
 
   /**
-   * Update operations parameters and reset.
+   * Restarts the backoff with new settings for delays scheduled after the update.
    * @public
    */
   function update({ strategy = _strategy, initialDelay = _initialDelay, maxDelay = _maxDelay, randomizeDelay = _randomizeDelay, factor = _factor }) {
@@ -137,7 +132,8 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     _maxDelay = maxDelay
     _randomizeDelay = randomizeDelay
     _factor = factor
-    reset()
+    delay = 0
+    nextDelay = _initialDelay
   }
 
   // Return the public interface

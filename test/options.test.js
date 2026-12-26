@@ -86,6 +86,32 @@ test('updateOptions({ reconnect }) enables reconnection on an instance construct
   assert.ok(createdCount > 1, 'reconnection must have been enabled')
 })
 
+test('updating reconnect options during backoff keeps the pending retry and updates subsequent delays', async (t) => {
+  const sockets = []
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket: () => {
+      const socket = new FakeSocket()
+      sockets.push(socket)
+      return socket
+    },
+  })
+  t.after(() => ws.close())
+  const delays = []
+  ws.on('delay', (retryNumber, ms) => delays.push([retryNumber, ms]))
+
+  await ws.connect()
+  sockets[0].simulateOpen()
+  sockets[0].simulateClose()
+  ws.updateOptions({ reconnect: { initialDelay: 1000 } })
+  await delay(40)
+
+  assert.equal(sockets.length, 2)
+  sockets[1].simulateClose()
+  assert.deepEqual(delays, [[1, 5], [2, 1000]])
+})
+
 test('updateOptions({ ping: null }) disables pings at runtime', async () => {
   let socket
   const ws = new ForeverWebSocket('ws://x', {

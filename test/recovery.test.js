@@ -90,6 +90,39 @@ test('a throwing `connecting` listener does not cancel the reconnection', () => 
   assert.match(output, /SCENARIO_OK connecting createdCount=\d+/)
 })
 
+for (const event of ['delay', 'connecting']) {
+  for (const [action, cancel] of [
+    ['close()', (ws) => ws.close()],
+    ['terminate()', (ws) => ws.terminate()],
+    ['disabling reconnection', (ws) => ws.updateOptions({ reconnect: null })],
+  ]) {
+    test(`${action} from a \`${event}\` listener cancels the retry`, async (t) => {
+      const sockets = []
+      const ws = new ForeverWebSocket('ws://x', {
+        automaticOpen: false,
+        reconnect: { initialDelay: 5, randomizeDelay: false },
+        createWebSocket: () => {
+          const socket = new FakeSocket()
+          sockets.push(socket)
+          return socket
+        },
+      })
+      t.after(() => ws.close())
+      let connectingEvents = 0
+      ws.on('connecting', () => { connectingEvents += 1 })
+      ws.on(event, () => cancel(ws))
+
+      await ws.connect()
+      sockets[0].simulateOpen()
+      sockets[0].simulateClose()
+      await delay(40)
+
+      assert.equal(sockets.length, 1)
+      assert.equal(connectingEvents, event === 'delay' ? 0 : 1)
+    })
+  }
+}
+
 test('a throwing `timeout` listener does not cancel the self-healing refresh', () => {
   const output = runScenario('timeout-listener-throws.js')
   assert.match(output, /SCENARIO_OK timeout closedCount=[1-9]\d*/)

@@ -674,14 +674,16 @@ export class ForeverWebSocket extends EventEmitter {
 
     const reconnectOptions = isObject(this.#optionsExtended.reconnect) ? this.#optionsExtended.reconnect : {}
 
-    this.#reconnectManager = createReconnectFactory(
+    const reconnectManager = createReconnectFactory(
       reconnectOptions,
       (retryNumber, lastConnectionTimestamp) => {
         try {
           this.emit('connecting', retryNumber, lastConnectionTimestamp)
         } finally {
-          // A throwing `connecting` listener must not cancel the reconnection attempt
-          this.connect()
+          // A listener can stop this manager while the event is being emitted.
+          if (!reconnectManager.isStopped()) {
+            this.connect()
+          }
         }
       },
       (retryNumber, delay) => {
@@ -689,7 +691,8 @@ export class ForeverWebSocket extends EventEmitter {
       }
     )
 
-    return this.#reconnectManager
+    this.#reconnectManager = reconnectManager
+    return reconnectManager
   }
 
   #disposeReconnectManager() {
@@ -877,8 +880,6 @@ export class ForeverWebSocket extends EventEmitter {
     Schedules a reconnect if the reconnect manager exists and was not stopped manually.
   */
   #scheduleNextConnect() {
-    if (this.#reconnectManager && !this.#reconnectManager.isStopped()) {
-      this.#reconnectManager.scheduleNextConnect()
-    }
+    this.#reconnectManager?.scheduleNextConnect()
   }
 }

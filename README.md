@@ -100,6 +100,8 @@ Calls Websocket `close()`. When event `close` is emitted, WebSocket is re-newed 
 ### Method: `close(code, reason)`
 Calls Websocket `close()`. Reconnection is not attempted.
 
+Calling `close()` from a `delay` or `connecting` listener cancels that retry.
+
 If the socket factory is pending, the attempt is cancelled and any socket it later returns is closed.
 
 <br>
@@ -114,6 +116,8 @@ If the socket factory is pending, the attempt is cancelled and any socket it lat
 
 ### Method: `updateOptions(options)`
 Selectively updates configuration options at runtime. Options for features which were not configured in the constructor are created on demand, so e.g. `updateOptions({ timeout: 30000 })` enables the timeout, and `updateOptions({ ping: { interval: 1000 } })` enables pings.
+
+Passing an object as `options.reconnect` preserves any pending retry and its scheduled delay. The new settings apply to subsequent delays.
 
 Passing `null` disables a feature: it stops and removes the corresponding manager. For `timeout` and `connectTimeout`, a non-positive value has the same effect as `null`.
 

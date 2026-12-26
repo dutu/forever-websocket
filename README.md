@@ -70,6 +70,7 @@ Parameters:
 | `options.ping.mask`                | boolean       | \<optional\> |  | Specifies whether `data` should be masked or not|
 | `options.createWebSocket`          | function      | \<optional\> |                 | Factory that returns a new WebSocket or a promise for one. It runs whenever a new socket is needed and can supply connection-specific parameters such as a URL or headers|
 
+If the factory returns an already-open socket, the configured pings and inactivity timeout start when the client attaches the socket.
 
 [^1]: Standard WebSocket options are supported, in addition options described here are implemented
 

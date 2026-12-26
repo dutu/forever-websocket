@@ -307,7 +307,7 @@ export class ForeverWebSocket extends EventEmitter {
     this.#pendingConnect = undefined
     this.ws = socket
     if (this.#isWebSocketOpen()) {
-      this.#connectTimeoutManager?.stop()
+      this.#startLivenessTimers()
     }
 
     this.#reattachConnectionManagers()
@@ -525,9 +525,7 @@ export class ForeverWebSocket extends EventEmitter {
     socket.addEventListener('open', (event) => {
       if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
-      this.#connectTimeoutManager?.stop()
-      this.#pingManager?.start()
-      this.#timeoutManager?.start()
+      this.#startLivenessTimers()
       if (this.#reconnectManager) {
         const retryNumber = this.#reconnectManager.retryNumber()
         const lastConnectedMts = this.#reconnectManager.lastConnectedMts()
@@ -938,6 +936,12 @@ export class ForeverWebSocket extends EventEmitter {
     this.ws = null
     this.#stopConnectionManagers()
     this.#scheduleNextConnect()
+  }
+
+  #startLivenessTimers() {
+    this.#connectTimeoutManager?.stop()
+    this.#pingManager?.start()
+    this.#timeoutManager?.start()
   }
 
   /*

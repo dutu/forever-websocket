@@ -14,6 +14,37 @@ function createInstance(options) {
   return { ws, socket: () => socket }
 }
 
+test('a factory that returns an open socket starts liveness timers', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+
+  const socket = new FakeSocket()
+  const { ws } = createInstance({
+    createWebSocket: async () => {
+      socket.simulateOpen()
+      return socket
+    },
+    connectTimeout: 5,
+    ping: { interval: 10, data: 'heartbeat' },
+    timeout: 30,
+  })
+  let connectTimeouts = 0
+  let timeouts = 0
+  ws.on('connectTimeout', () => { connectTimeouts += 1 })
+  ws.on('timeout', () => { timeouts += 1 })
+
+  await ws.connect()
+  t.mock.timers.tick(10)
+
+  assert.equal(connectTimeouts, 0)
+  assert.deepEqual(socket.sentMessages, ['heartbeat'])
+  assert.equal(timeouts, 0)
+
+  t.mock.timers.tick(20)
+
+  assert.equal(timeouts, 1)
+  assert.equal(socket.closedCount, 1)
+})
+
 test('ping.pingFrame sends a WebSocket ping frame', async () => {
   const { ws, socket } = createInstance({ ping: { interval: 10, data: 'D', pingFrame: true } })
   await ws.connect()

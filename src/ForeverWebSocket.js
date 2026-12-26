@@ -669,8 +669,8 @@ export class ForeverWebSocket extends EventEmitter {
     try {
       // Close the WebSocket if it's not already closed, using terminate if available for non-open states
       if (socket.readyState !== WebSocket.CLOSED) {
-        if ((forceTerminate || socket.readyState !== WebSocket.OPEN) && typeof socket.terminate === 'function') {
-          socket.terminate()
+        if (forceTerminate || socket.readyState !== WebSocket.OPEN) {
+          this.#abortSocket(socket)
         } else {
           socket.close()
         }

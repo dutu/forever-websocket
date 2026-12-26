@@ -6,7 +6,7 @@
  * @param {string} [options.strategy='fibonacci'] - The strategy to use for calculating delay ('fibonacci' or 'exponential').
  * @param {number} [options.initialDelay=50] - The initial delay in milliseconds before attempting a reconnect.
  * @param {number} [options.maxDelay=10000] - The maximum delay in milliseconds between reconnect attempts.
- * @param {boolean} [options.randomizeDelay=true] - Whether to randomize the delay to prevent storming.
+ * @param {boolean} [options.randomizeDelay=true] - Whether to apply up to 20% randomized jitter while keeping the delay within `maxDelay`.
  * @param {number} [options.factor=1.5] - The factor to use for calculating the next delay in the 'exponential' strategy.
  * @param {Function} callbackStartConnect - Callback to execute when a reconnect attempt is started.
  * @param {Function} callbackStartDelay - Callback to execute when a delay is scheduled before the next reconnect attempt.
@@ -57,8 +57,15 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
 
     lastConnectedMts = Date.now()
     delay = nextDelay
-    let randomizedDelay = Math.min(delay, _maxDelay)
-    randomizedDelay = _randomizeDelay ? Math.round(randomizedDelay * (1 + Math.random() * 0.2)) : randomizedDelay
+    const cappedDelay = Math.min(delay, _maxDelay)
+    let randomizedDelay = cappedDelay
+    if (_randomizeDelay) {
+      const increasedDelay = cappedDelay * (1 + Math.random() * 0.2)
+      randomizedDelay = increasedDelay <= _maxDelay
+        ? increasedDelay
+        : _maxDelay - (increasedDelay - _maxDelay)
+      randomizedDelay = Math.min(Math.round(randomizedDelay), _maxDelay)
+    }
     nextDelay = getNextDelay[_strategy]()
 
     // Keep the process alive during backoff. Arm the timer before notifying listeners so they can cancel it.

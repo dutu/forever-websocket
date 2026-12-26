@@ -60,7 +60,7 @@ Parameters:
 | `options.reconnect.initialDelay`   | number        | \<optional\> | `50`            | Initial delay in milliseconds|
 | `options.reconnect.factor`         | number        | \<optional\> | `1.5`           | Multiplicative factor for `'exponential'` backoff strategy|
 | `options.reconnect.maxDelay`       | number        | \<optional\> | `10000`         | Maximum delay in milliseconds|
-| `options.reconnect.randomizeDelay` | boolean       | \<optional\> | `true`          | Whether to apply randomization (up to +20%) to the reconnection delay|
+| `options.reconnect.randomizeDelay` | boolean       | \<optional\> | `true`          | Whether to apply up to 20% randomized jitter while keeping the delay within `maxDelay`|
 |  `options.timeout`                 | number        | \<optional\> | no timeout      | Timeout in milliseconds after which the websockets reconnects when no messages are received|
 |  `options.connectTimeout`          | number        | \<optional\> | no connect timeout | Timeout in milliseconds for establishing the connection, including time spent waiting for `createWebSocket`. See the [`connectTimeout` event](#event-connecttimeout). In Node.js, the underlying `ws` `handshakeTimeout` option is also passed through to the WebSocket|
 | `options.ping`                     | object        | \<optional\> | no ping         | Controls how ping are sent to websocket server|

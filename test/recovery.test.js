@@ -174,6 +174,25 @@ test('a throwing `error` listener does not cancel recovery', async () => {
   assert.ok(attempts > 1, 'a reconnect must have been scheduled')
 })
 
+test('randomized reconnect delays stay below maxDelay when jitter would exceed the cap', (t) => {
+  t.mock.method(Math, 'random', () => 0.999)
+  const delays = []
+
+  for (const initialDelay of [90, 100]) {
+    const manager = createReconnectFactory(
+      { initialDelay, maxDelay: 100, randomizeDelay: true },
+      () => {},
+      (_retryNumber, delay) => delays.push(delay)
+    )
+    manager.scheduleNextConnect()
+    manager.stop()
+  }
+
+  assert.deepEqual(delays, [92, 80])
+  assert.ok(delays.every((delay) => delay <= 100))
+  assert.ok(delays.every((delay) => delay < 100), 'jitter near the cap must not converge on the maximum')
+})
+
 test('a throwing `delay` listener does not prevent the retry from being scheduled', async () => {
   let connectAttempts = 0
   const manager = createReconnectFactory(

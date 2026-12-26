@@ -56,7 +56,7 @@ export class ForeverWebSocket extends EventEmitter {
    * @param {number} [options.reconnect.initialDelay=50] - The initial delay in milliseconds before attempting a reconnection.
    * @param {number} [options.reconnect.maxDelay=10000] - The maximum delay in milliseconds between reconnection attempts.
    * @param {number} [options.reconnect.factor=1.5] - The multiplicative factor for calculating the next delay in the 'exponential' strategy.
-   * @param {boolean} [options.reconnect.randomizeDelay=true] - Whether to apply randomization (up to +20%) to the reconnection delay.
+   * @param {boolean} [options.reconnect.randomizeDelay=true] - Whether to apply up to 20% randomized jitter while keeping the delay within `maxDelay`.
    *
    * @param {number} [options.timeout] - The timeout in milliseconds for detecting loss of connection. A timeout event is triggered if no messages are received within this period.
    *

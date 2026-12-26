@@ -70,7 +70,9 @@ Parameters:
 | `options.ping.mask`                | boolean       | \<optional\> |  | Specifies whether `data` should be masked or not|
 | `options.createWebSocket`          | function      | \<optional\> |                 | Factory that returns a new WebSocket or a promise for one. It runs whenever a new socket is needed and can supply connection-specific parameters such as a URL or headers|
 
-If the factory returns an already-open socket, the configured pings and inactivity timeout start when the client attaches the socket.
+If the factory returns an already-open socket, the configured pings and inactivity timeout start as soon as the client attaches it. A factory result in `CLOSING` or `CLOSED` is treated as a failed connection attempt and retried if reconnection is enabled.
+
+In Node.js, a scheduled retry or an active `connectTimeout` keeps the process alive. Call `close()` or `terminate()` to cancel the connection attempt and automatic retries.
 
 [^1]: Standard WebSocket options are supported, in addition options described here are implemented
 
@@ -200,8 +202,7 @@ It is emitted when a connection attempt has failed and there needs to be a delay
 * `retryNumber` - The number of retries needed to reconnect
 * `lastConnectedMts` - Millisecond timestamp on when WebSocket was last connected
 
-It is emitted when WebSocket is connected again.
- > WebSocket event  `open` is still received. Event `reconnected` is an additional event which provides extra information.  
+Emitted when a retry succeeds, including when a factory returns a socket that is already open. A native `open` event is forwarded if the socket emits it after attachment.
 
 
 <br>
@@ -209,7 +210,9 @@ It is emitted when WebSocket is connected again.
 ### Event: `timeout`
 * lastRefreshMts - Millisecond timestamp when WebSocket connection was last refreshed, which is when connection was open or last message was received.
 
-It is emitted when timout occurs. After the event is emitted the WebSocket connection is closed and a reconnect will be attempted if reconnection is configured. 
+Emitted when the inactivity timeout expires. The client calls `terminate()` on the underlying socket when available, or requests a graceful close otherwise. If reconnection is enabled, the retry is scheduled immediately and follows the configured backoff, even if the old socket is still closing.
+
+If the close handshake is still in progress when the retry starts, use `timeout` as the disconnect notification. The client detaches the old socket when the retry starts and ignores its eventual `close` event.
 
 
 <br>

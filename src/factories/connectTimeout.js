@@ -31,13 +31,12 @@ export function createConnectTimeoutFactory({ timeout }, callbackTimeout) {
     stop()
 
     isRunning = true
+    // The deadline must run even while the factory is pending without an active socket.
     timeoutId = setTimeout(() => {
       isRunning = false
       timeoutId = null
       callbackTimeout()
     }, _timeout)
-
-    timeoutId.unref?.()
   }
 
   /**

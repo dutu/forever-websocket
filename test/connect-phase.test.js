@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
+import { runScenario } from './helpers/runScenario.js'
 
 test('without connectTimeout a socket stuck in CONNECTING produces no events and no retry', async () => {
   let createdCount = 0
@@ -31,7 +32,7 @@ test('without connectTimeout a socket stuck in CONNECTING produces no events and
   assert.equal(createdCount, 1)
 })
 
-test('connectTimeout aborts a stuck connection and reconnects', async () => {
+test('connectTimeout aborts a stuck connection and reconnects', async (t) => {
   let createdCount = 0
   const sockets = []
   const ws = new ForeverWebSocket('ws://x', {
@@ -44,6 +45,7 @@ test('connectTimeout aborts a stuck connection and reconnects', async () => {
       return socket
     },
   })
+  t.after(() => ws.close())
   let connectTimeouts = 0
   let connecting = 0
   ws.on('connectTimeout', () => {
@@ -59,6 +61,10 @@ test('connectTimeout aborts a stuck connection and reconnects', async () => {
   assert.ok(connecting > 0)
   assert.ok(createdCount > 1)
   assert.ok(sockets[0].terminatedCount > 0, 'the pending socket must be forcibly closed')
+})
+
+test('connectTimeout keeps a standalone Node.js retry alive while its factory is pending', () => {
+  assert.match(runScenario('reconnect-after-factory-timeout.js'), /SCENARIO_OK reconnect after factory timeout/)
 })
 
 test('connectTimeout settles connect() while the factory is pending and retries', async (t) => {

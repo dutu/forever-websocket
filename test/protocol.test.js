@@ -42,7 +42,7 @@ test('a factory that returns an open socket starts liveness timers', async (t) =
   t.mock.timers.tick(20)
 
   assert.equal(timeouts, 1)
-  assert.equal(socket.closedCount, 1)
+  assert.equal(socket.terminatedCount, 1)
 })
 
 test('ping.pingFrame sends a WebSocket ping frame', async () => {

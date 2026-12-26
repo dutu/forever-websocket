@@ -61,13 +61,12 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     randomizedDelay = _randomizeDelay ? Math.round(randomizedDelay * (1 + Math.random() * 0.2)) : randomizedDelay
     nextDelay = getNextDelay[_strategy]()
 
-    // Arm the timer before notifying listeners so they can cancel it.
+    // Keep the process alive during backoff. Arm the timer before notifying listeners so they can cancel it.
     timeoutId = setTimeout(() => {
       timeoutId = null
       retryNumber += 1
       callbackStartConnect(retryNumber, lastConnectedMts)
     }, randomizedDelay)
-    timeoutId.unref?.()
     callbackStartDelay(retryNumber + 1, randomizedDelay)
   }
 

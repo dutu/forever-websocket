@@ -7,6 +7,10 @@ import { createReconnectFactory } from '../src/factories/reconnect.js'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 import { runScenario } from './helpers/runScenario.js'
 
+test('a Node.js client retries even when the backoff timer is its only active handle', () => {
+  assert.match(runScenario('reconnect-keeps-process-alive.js'), /SCENARIO_OK reconnected/)
+})
+
 test('rejected handshakes close and retry without an error listener', { timeout: 5000 }, async (t) => {
   let attempts = 0
   const server = new WebSocketServer({
@@ -41,6 +45,108 @@ test('rejected handshakes close and retry without an error listener', { timeout:
   assert.equal(attempts, 3)
   assert.deepEqual(closeCodes, [1006, 1006])
   assert.deepEqual(retries, [1, 2])
+})
+
+test('inactivity reconnects when the peer does not answer a close handshake', { timeout: 5000 }, async (t) => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  server.once('connection', (socket) => socket.pause())
+  let ws
+  t.after(() => {
+    ws?.terminate()
+    for (const socket of server.clients) socket.terminate()
+    return new Promise((resolve) => server.close(resolve))
+  })
+  await once(server, 'listening')
+
+  ws = new ForeverWebSocket(`ws://127.0.0.1:${server.address().port}`, {
+    timeout: 20,
+    closeTimeout: 10000,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+  })
+  const [retryNumber] = await once(ws, 'reconnected')
+  assert.equal(retryNumber, 1)
+  assert.equal(ws.readyState, FakeSocket.OPEN)
+})
+
+test('timeout signals disconnect when a retry replaces a socket still closing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  class DelayedCloseSocket extends EventTarget {
+    readyState = FakeSocket.OPEN
+    onclose = null
+
+    close() {
+      if (this.readyState === FakeSocket.OPEN) this.readyState = FakeSocket.CLOSING
+    }
+
+    finishClose() {
+      this.readyState = FakeSocket.CLOSED
+      const event = new Event('close')
+      this.dispatchEvent(event)
+      this.onclose?.(event)
+    }
+  }
+
+  const original = new DelayedCloseSocket()
+  const replacement = new DelayedCloseSocket()
+  let attempts = 0
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    timeout: 20,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket: () => ++attempts === 1 ? original : replacement,
+  })
+  t.after(() => ws.close())
+  const retries = []
+  const events = []
+  ws.on('delay', (retry) => retries.push(retry))
+  ws.on('timeout', () => events.push('timeout'))
+  ws.on('reconnected', () => events.push('reconnected'))
+  ws.on('close', () => events.push('close'))
+  ws.onclose = () => events.push('onclose')
+
+  await ws.connect()
+  t.mock.timers.tick(20)
+  assert.equal(original.readyState, FakeSocket.CLOSING)
+  assert.deepEqual(events, ['timeout'])
+
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+  assert.equal(ws.ws, replacement)
+
+  original.finishClose()
+  assert.deepEqual(events, ['timeout', 'reconnected'])
+  assert.deepEqual(retries, [1])
+
+  replacement.finishClose()
+  assert.deepEqual(events, ['timeout', 'reconnected', 'close', 'onclose'])
+})
+
+test('close() from an inactivity timeout listener cancels recovery', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  const socket = new FakeSocket()
+  let attempts = 0
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    timeout: 20,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket() {
+      attempts += 1
+      return socket
+    },
+  })
+  ws.on('timeout', () => ws.close())
+
+  await ws.connect()
+  socket.simulateOpen()
+  t.mock.timers.tick(20)
+  await Promise.resolve()
+  t.mock.timers.tick(5)
+
+  assert.equal(attempts, 1)
+  assert.equal(socket.closedCount, 1)
+  assert.equal(socket.terminatedCount, 0)
 })
 
 test('a throwing `error` listener does not cancel recovery', async () => {
@@ -124,7 +230,7 @@ for (const event of ['delay', 'connecting']) {
   }
 }
 
-test('a throwing `timeout` listener does not cancel the self-healing refresh', () => {
+test('a throwing `timeout` listener does not prevent the inactive socket from being terminated', () => {
   const output = runScenario('timeout-listener-throws.js')
-  assert.match(output, /SCENARIO_OK timeout closedCount=[1-9]\d*/)
+  assert.match(output, /SCENARIO_OK timeout terminatedCount=1/)
 })

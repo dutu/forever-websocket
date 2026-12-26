@@ -1,7 +1,7 @@
 /*
   Scenario: a listener of the `timeout` event throws. The exception escapes from a timer, which would
   make `node:test` fail the whole file, so this scenario runs in its own process and asserts that
-  `refresh()` still ran (the socket was closed).
+  the inactive socket was still terminated.
 */
 import assert from 'node:assert/strict'
 import { ForeverWebSocket } from 'forever-websocket'
@@ -34,6 +34,5 @@ socket.simulateOpen()
 await new Promise((resolve) => setTimeout(resolve, 80))
 
 assert.deepEqual(unexpectedErrors, [], 'only the throwing listener error is expected')
-assert.ok(socket.closedCount > 0, 'refresh() must run even though the timeout listener threw')
-ws.terminate()
-console.log(`SCENARIO_OK timeout closedCount=${socket.closedCount}`)
+assert.equal(socket.terminatedCount, 1, 'the socket must be terminated even though the timeout listener threw')
+console.log(`SCENARIO_OK timeout terminatedCount=${socket.terminatedCount}`)

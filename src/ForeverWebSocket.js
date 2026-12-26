@@ -305,14 +305,23 @@ export class ForeverWebSocket extends EventEmitter {
     }
 
     this.#pendingConnect = undefined
-    this.ws = socket
-    if (this.#isWebSocketOpen()) {
-      this.#startLivenessTimers()
+    const readyState = socket.readyState
+    if (readyState === WebSocket.CLOSING || readyState === WebSocket.CLOSED) {
+      try {
+        this.#handleConnectFailure()
+      } finally {
+        if (readyState === WebSocket.CLOSING) this.#abortSocket(socket)
+      }
+      return
     }
 
+    this.ws = socket
     this.#reattachConnectionManagers()
     this.#reattachEventListeners()
     this.#applyPropertyValues()
+    if (this.#isWebSocketOpen()) {
+      this.#handleSocketOpen()
+    }
   }
 
   /**
@@ -535,19 +544,10 @@ export class ForeverWebSocket extends EventEmitter {
     // been superseded in the meantime (e.g. by `connect()`) are ignored.
     const socket = this.ws
 
-    // When WebSocket connection is open, restart ping and timeout managers, and reset the reconnect manager
     socket.addEventListener('open', (event) => {
       if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
-      this.#startLivenessTimers()
-      if (this.#reconnectManager) {
-        const retryNumber = this.#reconnectManager.retryNumber()
-        const lastConnectedMts = this.#reconnectManager.lastConnectedMts()
-        this.#reconnectManager.reset()
-        if (lastConnectedMts) {
-          this.emit('reconnected', retryNumber, lastConnectedMts)
-        }
-      }
+      this.#handleSocketOpen()
     })
 
     // When a message is received, reset timeout manager
@@ -602,6 +602,18 @@ export class ForeverWebSocket extends EventEmitter {
         } catch {
           // Continue cleaning up the old socket if a listener cannot be detached.
         }
+      }
+    }
+
+    // The old socket can still deliver events while its close handshake finishes.
+    for (const name of eventHandlerNames) {
+      const handler = this.#propertyValues[name]
+      if (typeof handler !== 'function') continue
+
+      try {
+        if (this.ws[name] === handler) this.ws[name] = null
+      } catch {
+        // Continue cleanup if the socket does not support clearing this property.
       }
     }
 
@@ -847,14 +859,7 @@ export class ForeverWebSocket extends EventEmitter {
       {
         timeout: this.#optionsExtended.timeout
       },
-      (lastActiveMts) => {
-        try {
-          this.emit('timeout', lastActiveMts)
-        } finally {
-          // A throwing `timeout` listener must not cancel the self-healing refresh
-          this.refresh()
-        }
-      }
+      (lastActiveMts) => this.#handleInactivityTimeout(lastActiveMts)
     )
 
     return this.#timeoutManager
@@ -863,6 +868,27 @@ export class ForeverWebSocket extends EventEmitter {
   #disposeTimeoutManager() {
     this.#timeoutManager?.stop()
     this.#timeoutManager = undefined
+  }
+
+  #handleInactivityTimeout(lastActiveMts) {
+    const socket = this.ws
+    if (socket?.readyState !== WebSocket.OPEN) return
+
+    try {
+      this.emit('timeout', lastActiveMts)
+    } finally {
+      if (this.ws === socket) {
+        this.#stopConnectionManagers()
+        if (socket.readyState === WebSocket.OPEN) {
+          this.#abortSocket(socket)
+        }
+        // A transport without terminate() can stay CLOSING while we start the next attempt.
+        if (this.ws === socket) {
+          if (socket.readyState === WebSocket.OPEN) this.#cleanupWebSocket()
+          this.#scheduleNextConnect()
+        }
+      }
+    }
   }
 
   /**
@@ -939,7 +965,7 @@ export class ForeverWebSocket extends EventEmitter {
         socket.close()
       }
     } catch {
-      // Ignore errors while forcing the pending connection closed.
+      // Continue recovery if the transport throws while closing.
     }
   }
 
@@ -952,10 +978,19 @@ export class ForeverWebSocket extends EventEmitter {
     this.#scheduleNextConnect()
   }
 
-  #startLivenessTimers() {
+  #handleSocketOpen() {
     this.#connectTimeoutManager?.stop()
     this.#pingManager?.start()
     this.#timeoutManager?.start()
+
+    if (this.#reconnectManager) {
+      const retryNumber = this.#reconnectManager.retryNumber()
+      const lastConnectedMts = this.#reconnectManager.lastConnectedMts()
+      this.#reconnectManager.reset()
+      if (lastConnectedMts) {
+        this.emit('reconnected', retryNumber, lastConnectedMts)
+      }
+    }
   }
 
   /*

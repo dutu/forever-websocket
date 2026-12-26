@@ -145,6 +145,42 @@ test('a late factory rejection leaves a newer connection in place', async () => 
   assert.deepEqual(errors, [])
 })
 
+for (const state of ['CLOSING', 'CLOSED']) {
+  test(`a factory result in ${state} triggers a retry`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+
+    const { promise, resolve } = Promise.withResolvers()
+    const original = new FakeSocket()
+    const replacement = new FakeSocket()
+    let attempts = 0
+    const ws = new ForeverWebSocket('ws://x', {
+      automaticOpen: false,
+      reconnect: { initialDelay: 5, randomizeDelay: false },
+      createWebSocket: () => ++attempts === 1 ? promise : replacement,
+    })
+    t.after(() => ws.close())
+    const retries = []
+    ws.on('delay', (retry) => retries.push(retry))
+
+    const connecting = ws.connect()
+    if (state === 'CLOSED') {
+      original.simulateClose()
+    } else {
+      original.readyState = FakeSocket.CLOSING
+    }
+    resolve(original)
+    await connecting
+    assert.equal(ws.ws, null)
+    assert.equal(original.terminatedCount, state === 'CLOSING' ? 1 : 0)
+
+    t.mock.timers.tick(5)
+    await Promise.resolve()
+    assert.equal(attempts, 2)
+    assert.equal(ws.ws, replacement)
+    assert.deepEqual(retries, [1])
+  })
+}
+
 test('connect() rejects when an error listener closes the client and throws', async () => {
   const ws = new ForeverWebSocket('ws://x', {
     automaticOpen: false,
@@ -186,6 +222,41 @@ test('retryNumber increases across attempts and `reconnected` is emitted', async
   assert.ok(reconnectedArgs, '`reconnected` must be emitted after a successful reconnect')
   assert.equal(reconnectedArgs.retryNumber, 1)
   assert.ok(reconnectedArgs.lastConnectedMts)
+})
+
+test('an already-open replacement emits reconnected and resets the backoff', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  const original = new FakeSocket()
+  const failed = new FakeSocket()
+  const replacement = new FakeSocket()
+  const sockets = [original, failed, replacement]
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: { strategy: 'exponential', initialDelay: 5, factor: 2, randomizeDelay: false },
+    createWebSocket: () => sockets.shift(),
+  })
+  t.after(() => ws.close())
+  const reconnected = []
+  const delays = []
+  ws.on('reconnected', (retry) => reconnected.push(retry))
+  ws.on('delay', (retry, ms) => delays.push([retry, ms]))
+
+  await ws.connect()
+  original.simulateOpen()
+  original.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+  failed.simulateClose()
+
+  replacement.simulateOpen()
+  t.mock.timers.tick(10)
+  await Promise.resolve()
+  assert.equal(ws.ws, replacement)
+  assert.deepEqual(reconnected, [2])
+
+  replacement.simulateClose()
+  assert.deepEqual(delays, [[1, 5], [2, 10], [1, 5]])
 })
 
 test('a superseded socket closing late does not schedule an extra reconnect', async () => {

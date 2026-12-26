@@ -11,10 +11,12 @@ function getCapture(options) {
   return typeof options === 'boolean' ? options : Boolean(options?.capture)
 }
 
+const eventHandlerNames = ['onopen', 'onmessage', 'onerror', 'onclose']
+
 /**
  * This class represents a reconnecting WebSocket client. It extends the EventEmitter.
  *
- * The class exposes all WebSocket properties and methods
+ * The class forwards WebSocket properties and methods to the current socket.
  * WebSocket client https://github.com/websockets/ws
  */
 export class ForeverWebSocket extends EventEmitter {
@@ -37,8 +39,8 @@ export class ForeverWebSocket extends EventEmitter {
   #pendingConnect
   // stores WebSocket registered listeners, which will be re-registered when a new WebSocket connection is established at reconnect
   #listenersWebSocket = new Map()
-  // stores property values (e.g. `binaryType`) set before the underlying WebSocket exists
-  #pendingPropertyValues = {}
+  #propertyValues = {}
+  #dispatchedEvents = new WeakSet()
 
   /**
    * Constructs a new WebSocket connection with enhanced features like automatic reconnection, ping management, and connection timeout handling.
@@ -128,7 +130,40 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   addEventListener(eventName, listener, options) {
+    if (listener == null || options?.signal?.aborted) return this
+
     return this.#registerEventListener(eventName, listener, options, 'addEventListener')
+  }
+
+  dispatchEvent(event) {
+    const socket = this.ws
+    if (typeof socket?.dispatchEvent === 'function') {
+      if (this.#dispatchedEvents.has(event)) return socket.dispatchEvent(event)
+
+      this.#dispatchedEvents.add(event)
+      try {
+        return socket.dispatchEvent(event)
+      } finally {
+        this.#dispatchedEvents.delete(event)
+      }
+    }
+
+    // Use EventTarget's propagation and cancellation rules even without a native socket.
+    const target = new EventTarget()
+    const registrations = this.#listenersWebSocket.get(event?.type)
+    for (const registration of registrations ?? []) {
+      target.addEventListener(event.type, (...args) => {
+        if (registrations.has(registration)) registration.emitterCallback.apply(this, args)
+      }, registration.method === 'addEventListener' ? registration.options : undefined)
+    }
+    const handlerName = 'on' + event?.type
+    const handler = eventHandlerNames.includes(handlerName) && this[handlerName]
+    if (typeof handler === 'function') {
+      target.addEventListener(event.type, (event) => {
+        if (handler.call(this, event) === false) event.preventDefault()
+      })
+    }
+    return target.dispatchEvent(event)
   }
 
   once(eventName, listener, options) {
@@ -143,7 +178,7 @@ export class ForeverWebSocket extends EventEmitter {
     if (!listener) return this.removeAllListeners(eventName)
 
     const registrations = this.#listenersWebSocket.get(eventName)
-    const registration = registrations && [...registrations].findLast((entry) => entry.listener === listener)
+    const registration = registrations && [...registrations].reverse().find((entry) => entry.listener === listener)
     if (registration) {
       this.#removeEventListenerRegistration(eventName, registration)
     }
@@ -184,21 +219,22 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   /**
-   * Sends data to the WebSocket server. This method allows sending both string and object data.
-   * If an object is passed, it will be automatically converted to a JSON string before sending.
+   * Sends text or binary data to the WebSocket server. Other objects are sent as JSON.
    *
    * Note: Calling `send` while the connection is still establishing (CONNECTING state) or
    * if the WebSocket object does not exist (e.g., not initialized or already closed) will result in an exception.
    *
-   * @param {string|Object} data - The data to send to the server. Objects are automatically stringified.
+   * @param {string|ArrayBuffer|ArrayBufferView|Blob|Object} data - The data to send to the server.
    * @throws {Error} If the WebSocket connection is not open or the WebSocket object does not exist.
    */
   send(data) {
     if (typeof data === 'object') {
-      this.ws.send(JSON.stringify(data))
-    } else {
-      this.ws.send(data)
+      const type = Object.prototype.toString.call(data)
+      const binary = ArrayBuffer.isView(data) || type === '[object ArrayBuffer]' ||
+        type === '[object SharedArrayBuffer]' || type === '[object Blob]' || type === '[object File]'
+      if (!binary) data = JSON.stringify(data)
     }
+    this.ws.send(data)
   }
 
   /**
@@ -272,10 +308,9 @@ export class ForeverWebSocket extends EventEmitter {
       this.#connectTimeoutManager?.stop()
     }
 
-    this.#applyPendingPropertyValues()
     this.#reattachConnectionManagers()
     this.#reattachEventListeners()
-    this.#assignCustomEventHandlers()
+    this.#applyPropertyValues()
   }
 
   /**
@@ -402,12 +437,12 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #registerEventListener(eventName, listener, options, method, once = options?.once) {
-    if (typeof listener !== 'function') {
+    const eventTarget = method === 'addEventListener'
+    if (typeof listener !== 'function' && !(eventTarget && typeof listener === 'object')) {
       throw new TypeError('The listener must be a function')
     }
 
     const registrations = this.#listenersWebSocket.get(eventName) ?? new Set()
-    const eventTarget = method === 'addEventListener'
     const capture = eventTarget && getCapture(options)
     if (eventTarget) {
       for (const registration of registrations) {
@@ -425,9 +460,15 @@ export class ForeverWebSocket extends EventEmitter {
     const socketCallback = eventTarget || once ? emitterCallback : listener
     const registration = { listener, options, method, capture, emitterCallback, socketCallback }
     function emitterCallback(...args) {
+      if (eventTarget && options.signal?.aborted) return
+
       // Consume this registration before invoking it, including on a reentrant emit.
       if (!once || owner.#removeEventListenerRegistration(eventName, registration)) {
-        listener.apply(this, args)
+        if (typeof listener === 'function') {
+          listener.apply(this, args)
+        } else {
+          listener.handleEvent(...args)
+        }
       }
     }
 
@@ -449,18 +490,23 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #attachEventListener(eventName, { socketCallback, options, method }) {
-    this.ws?.[method](eventName, socketCallback, options)
+    const socket = this.ws
+    if (method === 'on' && typeof socket?.on === 'function') {
+      socket.on(eventName, socketCallback, options)
+    } else if (typeof eventName !== 'symbol') {
+      socket?.addEventListener(eventName, socketCallback, method === 'addEventListener' ? options : undefined)
+    }
   }
 
   #detachEventListener(eventName, { socketCallback, capture, method }) {
     const socket = this.ws
     if (!socket) return
 
-    if (method === 'addEventListener') {
-      socket.removeEventListener(eventName, socketCallback, { capture })
-    } else {
+    if (method === 'on' && typeof socket.on === 'function') {
       const off = socket.off ?? socket.removeListener
       off?.call(socket, eventName, socketCallback)
+    } else if (typeof eventName !== 'symbol') {
+      socket.removeEventListener(eventName, socketCallback, { capture })
     }
   }
 
@@ -474,8 +520,8 @@ export class ForeverWebSocket extends EventEmitter {
     const socket = this.ws
 
     // When WebSocket connection is open, restart ping and timeout managers, and reset the reconnect manager
-    socket.addEventListener('open', () => {
-      if (this.ws !== socket) return
+    socket.addEventListener('open', (event) => {
+      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
       this.#connectTimeoutManager?.stop()
       this.#pingManager?.start()
@@ -491,8 +537,8 @@ export class ForeverWebSocket extends EventEmitter {
     })
 
     // When a message is received, reset timeout manager
-    socket.addEventListener('message', () => {
-      if (this.ws !== socket) return
+    socket.addEventListener('message', (event) => {
+      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
       this.#timeoutManager?.reset()
     })
 
@@ -515,8 +561,8 @@ export class ForeverWebSocket extends EventEmitter {
     }
 
     // When WebSocket closes, stop ping and timeout managers and schedule next reconnect if reconnect manager is defined and not stopped manually.
-    socket.addEventListener('close', () => {
-      if (this.ws !== socket) return
+    socket.addEventListener('close', (event) => {
+      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
       this.#stopConnectionManagers()
       this.#scheduleNextConnect()
@@ -530,17 +576,6 @@ export class ForeverWebSocket extends EventEmitter {
     for (const [eventName, registrations] of this.#listenersWebSocket) {
       for (const registration of registrations) {
         this.#attachEventListener(eventName, registration)
-      }
-    }
-  }
-
-  /*
-    Set event handler properties for the new underlying WebSocket object
-   */
-  #assignCustomEventHandlers() {
-    for (const eventHandlerName of ['onopen', 'onmessage', 'onerror', 'onclose']) {
-      if (this[eventHandlerName]) {
-        this.ws[eventHandlerName] = this[eventHandlerName]
       }
     }
   }
@@ -624,7 +659,7 @@ export class ForeverWebSocket extends EventEmitter {
   #replicateWebSocketProperties() {
     // Dynamically add properties and methods from the WebSocket class to this instance, excluding reserved names.
     // This ensures the instance mimics the WebSocket API closely, providing a familiar interface to users.
-    const manuallyDefinedPropertyNames = ['close', 'send', 'terminate', 'constructor', 'readyState', 'onopen', 'onmessage', 'onerror', 'onclose', 'addEventListener', 'removeEventListener']
+    const manuallyDefinedPropertyNames = ['close', 'send', 'terminate', 'constructor', 'readyState', 'addEventListener', 'removeEventListener', 'dispatchEvent']
     // Default values returned while the underlying WebSocket does not exist
     const defaultValueGetters = {
       binaryType: () => 'blob',
@@ -634,29 +669,33 @@ export class ForeverWebSocket extends EventEmitter {
       protocol: () => '',
       url: () => this.#address,
     }
-    let propertyNames = Object.getOwnPropertyNames(WebSocket.prototype)
+    const propertyNames = Object.getOwnPropertyNames(WebSocket.prototype)
     for (const propertyName of propertyNames) {
       if (manuallyDefinedPropertyNames.includes(propertyName)) continue
 
       if (isMethod(WebSocket.prototype, propertyName)) {
         this[propertyName] = (...args) => this.ws[propertyName](...args)
       } else {
+        const eventHandler = eventHandlerNames.includes(propertyName)
         Object.defineProperty(this, propertyName, {
           get: () => {
             if (this.ws) {
               return this.ws[propertyName]
             }
-            if (Object.prototype.hasOwnProperty.call(this.#pendingPropertyValues, propertyName)) {
-              return this.#pendingPropertyValues[propertyName]
+            if (Object.prototype.hasOwnProperty.call(this.#propertyValues, propertyName)) {
+              return this.#propertyValues[propertyName]
             }
-            return defaultValueGetters[propertyName]?.()
+            return eventHandler ? null : defaultValueGetters[propertyName]?.()
           },
           set: (value) => {
+            if (eventHandler && typeof value !== 'function') value = null
+
             if (this.ws) {
               this.ws[propertyName] = value
-            } else {
-              // Remember the value and apply it once the WebSocket is created
-              this.#pendingPropertyValues[propertyName] = value
+            }
+            if (!this.ws || eventHandler || propertyName === 'binaryType') {
+              // Read back the live value in case the socket ignored the assignment.
+              this.#propertyValues[propertyName] = this.ws ? this.ws[propertyName] : value
             }
           }
         })
@@ -665,14 +704,12 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   /*
-    Apply property values (e.g. `binaryType`) which were set before the underlying WebSocket existed.
+    Apply remembered property values to the new socket.
   */
-  #applyPendingPropertyValues() {
-    if (!this.ws) return
-
-    for (const propertyName of Object.keys(this.#pendingPropertyValues)) {
+  #applyPropertyValues() {
+    for (const [propertyName, value] of Object.entries(this.#propertyValues)) {
       try {
-        this.ws[propertyName] = this.#pendingPropertyValues[propertyName]
+        this.ws[propertyName] = value
       } catch (error) {
         // Some WebSocket properties are read-only; ignore
       }

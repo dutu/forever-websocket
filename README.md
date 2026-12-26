@@ -2,9 +2,9 @@
 WebSocket client, reconnecting and isomorphic. A simple implementation.
 
 ## Features
-* WebSocket API compatible.
+* Uses the native WebSocket in browsers and `ws` in Node.js.
   
-  It exposes all properties and methods. API documentation is still valid: [MDN WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) for web browser and [Node.js WebSocket](https://github.com/websockets/ws/blob/master/doc/ws.md) for node.js
+  See the [MDN WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) and the [Node.js `ws` API](https://github.com/websockets/ws/blob/master/doc/ws.md) for transport-specific features.
 * Reconnecting, if connection drops 
 * Configurable reconnecting timers 
 * Configurable timeouts and reconnects when no message received
@@ -30,7 +30,10 @@ const { ForeverWebSocket } = require('forever-websocket')
 Browser bundlers that honor the `browser` field use the same named import and
 select the browser's native WebSocket as the underlying transport.
 For browser socket events such as `open` and `message`, use
-`addEventListener()` or the corresponding `onopen` and `onmessage` properties.
+`addEventListener()`, `on()`, `once()`, or the corresponding `onopen` and
+`onmessage` properties. Event handler assignments take effect on the current
+socket and carry over to future connections. The client's `binaryType` setting
+also carries over.
 
 ### Upgrading to v2
 
@@ -70,8 +73,7 @@ Parameters:
 
 ## Methods
 
-All methods supported by WebSocket are supported, with unchanged behaviours and parameters.
-Exception are the methods below:
+The client forwards transport methods where available and adds the methods below.
 
 
 ### Method: `connect()`
@@ -86,7 +88,9 @@ In this case, method `connect()` needs to be used to create the WebSocket and co
 <br>
 
 ### Method: `send(data)`
-Calls WebSocket `send()`. Parameter `data` can be an object, if so it is `stringify`'ed before it is sent. 
+Calls WebSocket `send()`. Strings and binary payloads such as `ArrayBuffer`,
+typed arrays and `Blob` are passed to the transport directly. Other objects
+are serialized as JSON.
 
 
 <br>

@@ -462,6 +462,10 @@ export class ForeverWebSocket extends EventEmitter {
     // When a ping or pong frame is received, refresh timeout manager
     // Note: Not all WebSocket implementations support `on()` method and `ping`/`pong` events
     if (typeof socket.on === 'function') {
+      // Node's ws emits 'error' before 'close' on handshake failure. Keep the error
+      // handled so 'close' can drive reconnection even without a user listener.
+      socket.on('error', () => {})
+
       socket.on('pong', (data) => {
         if (this.ws !== socket) return
         this.#timeoutManager?.reset()

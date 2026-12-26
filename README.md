@@ -110,7 +110,7 @@ Aliases of [`on()`](https://nodejs.org/api/events.html#emitteroneventname-listen
 
 ## Events
 
-All events normally emitted by WebSocket are emitted, with unchanged behaviour and parameters.
+WebSocket events are delivered to registered listeners with their original parameters. In Node.js, socket errors are handled internally so that a failed handshake can proceed to `close` and retry when reconnection is enabled, even without an application `error` listener.
 
 **In addition**, the following events are emitted:
 

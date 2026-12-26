@@ -1,9 +1,46 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { WebSocketServer } from 'ws'
 import { ForeverWebSocket } from '../src/index.mjs'
 import { createReconnectFactory } from '../src/factories/reconnectFactory.mjs'
 import { FakeSocket, delay } from './helpers/fakeSocket.mjs'
 import { runScenario } from './helpers/runScenario.mjs'
+
+test('rejected handshakes close and retry without an error listener', { timeout: 5000 }, async (t) => {
+  let attempts = 0
+  const server = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: (_info, done) => {
+      attempts += 1
+      done(attempts > 2, 403)
+    },
+  })
+  await once(server, 'listening')
+
+  const ws = new ForeverWebSocket(`ws://127.0.0.1:${server.address().port}`, {
+    reconnect: { initialDelay: 5, maxDelay: 5, randomizeDelay: false },
+  })
+  t.after(() => {
+    ws.terminate()
+    for (const client of server.clients) {
+      client.terminate()
+    }
+    return new Promise((resolve) => server.close(resolve))
+  })
+  const closeCodes = []
+  const retries = []
+  ws.on('close', (code) => closeCodes.push(code))
+  ws.on('connecting', (retryNumber) => retries.push(retryNumber))
+
+  // events.once() would also register an error listener on the client.
+  await new Promise((resolve) => ws.once('open', resolve))
+
+  assert.equal(attempts, 3)
+  assert.deepEqual(closeCodes, [1006, 1006])
+  assert.deepEqual(retries, [1, 2])
+})
 
 test('a throwing `error` listener does not cancel recovery', async () => {
   let attempts = 0

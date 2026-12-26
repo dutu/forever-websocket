@@ -11,6 +11,32 @@ WebSocket client, reconnecting and isomorphic. A simple implementation.
 * Configurable pings to keep connection alive
 * Allows changing URL and parameters between reconnections
 
+## Installation and usage
+
+Install with `yarn add forever-websocket` or `npm install forever-websocket`.
+
+On Node.js 22.13.0 or later, use the named ESM export:
+
+```js
+import { ForeverWebSocket } from 'forever-websocket'
+```
+
+In CommonJS, Node.js loads the same class through its native ESM support:
+
+```js
+const { ForeverWebSocket } = require('forever-websocket')
+```
+
+Browser bundlers that honor the `browser` field use the same named import and
+select the browser's native WebSocket as the underlying transport.
+For browser socket events such as `open` and `message`, use
+`addEventListener()` or the corresponding `onopen` and `onmessage` properties.
+
+### Upgrading to v2
+
+Support for Node.js versions below 22.13.0 has been dropped. The package now
+ships native ESM. Browser consumers that used the previous default export must
+switch to the named `ForeverWebSocket` import.
 
 ## Constructor
 
@@ -152,3 +178,8 @@ It is emitted when timout occurs. After the event is emitted the WebSocket conne
 
 ### Event: `connectTimeout`
 It is emitted when the connection was not established within `options.connectTimeout` milliseconds. After the event is emitted the pending connection is closed and a reconnect will be attempted if reconnection is configured.
+
+## Development
+
+Use the project's Yarn version to install dependencies with `yarn install`,
+then run `yarn test`. The tests run directly against the source.

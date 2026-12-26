@@ -987,7 +987,8 @@ export class ForeverWebSocket extends EventEmitter {
       const retryNumber = this.#reconnectManager.retryNumber()
       const lastConnectedMts = this.#reconnectManager.lastConnectedMts()
       this.#reconnectManager.reset()
-      if (lastConnectedMts) {
+      this.#reconnectManager.markConnected()
+      if (retryNumber > 0) {
         this.emit('reconnected', retryNumber, lastConnectedMts)
       }
     }

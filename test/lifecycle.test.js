@@ -224,6 +224,63 @@ test('retryNumber increases across attempts and `reconnected` is emitted', async
   assert.ok(reconnectedArgs.lastConnectedMts)
 })
 
+test('reconnect event timestamps identify the last successful connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+
+  const initial = new FakeSocket('initial')
+  const failed = new FakeSocket('failed')
+  const recovered = new FakeSocket('reconnected')
+  const afterReconnect = new FakeSocket('after reconnect')
+  const sockets = [initial, failed, recovered, afterReconnect]
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: { initialDelay: 5, maxDelay: 5, randomizeDelay: false },
+    createWebSocket: () => sockets.shift(),
+  })
+  t.after(() => ws.close())
+
+  const connectingArgs = []
+  const reconnectedArgs = []
+  ws.on('connecting', (retryNumber, lastConnectedMts) => {
+    connectingArgs.push([retryNumber, lastConnectedMts])
+  })
+  ws.on('reconnected', (retryNumber, lastConnectedMts) => {
+    reconnectedArgs.push([retryNumber, lastConnectedMts])
+  })
+
+  await ws.connect()
+  assert.equal(ws.ws, initial)
+  now = 2000
+  initial.simulateOpen()
+
+  now = 3000
+  initial.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+  assert.equal(ws.ws, failed)
+
+  now = 4000
+  failed.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+  assert.equal(ws.ws, recovered)
+
+  now = 5000
+  recovered.simulateOpen()
+  assert.deepEqual(connectingArgs, [[1, 2000], [2, 2000]])
+  assert.deepEqual(reconnectedArgs, [[2, 2000]])
+
+  now = 6000
+  recovered.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+
+  assert.equal(ws.ws, afterReconnect)
+  assert.deepEqual(connectingArgs, [[1, 2000], [2, 2000], [1, 5000]])
+})
+
 test('an already-open replacement emits reconnected and resets the backoff', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
 

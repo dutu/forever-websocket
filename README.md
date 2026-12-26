@@ -182,7 +182,7 @@ WebSocket events are delivered to registered listeners with their original param
 
 ### Event: `connecting`
 * `retryNumber` - The retry number
-* `lastConnectedMts` - Millisecond timestamp on when WebSocket was last connected
+* `lastConnectedMts` - Millisecond timestamp when the WebSocket last connected successfully, or `undefined` if it has not connected yet
 
 It is emitted just before WebSocket tries to reconnect again.
 
@@ -200,7 +200,7 @@ It is emitted when a connection attempt has failed and there needs to be a delay
 
 ### Event: `reconnected`
 * `retryNumber` - The number of retries needed to reconnect
-* `lastConnectedMts` - Millisecond timestamp on when WebSocket was last connected
+* `lastConnectedMts` - Millisecond timestamp when the WebSocket last connected successfully before the outage, or `undefined` if there was no earlier successful connection
 
 Emitted when a retry succeeds, including when a factory returns a socket that is already open. A native `open` event is forwarded if the socket emits it after attachment.
 

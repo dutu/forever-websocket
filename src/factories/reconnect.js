@@ -55,7 +55,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
       exponential: () => delay * _factor,
     }
 
-    lastConnectedMts = Date.now()
     delay = nextDelay
     const cappedDelay = Math.min(delay, _maxDelay)
     let randomizedDelay = cappedDelay
@@ -75,6 +74,14 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
       callbackStartConnect(retryNumber, lastConnectedMts)
     }, randomizedDelay)
     callbackStartDelay(retryNumber + 1, randomizedDelay)
+  }
+
+  /**
+   * Records the current time as the most recent successful connection.
+   * @public
+   */
+  function markConnected() {
+    lastConnectedMts = Date.now()
   }
 
   /**
@@ -106,7 +113,7 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
    * @public
    * @returns {number|undefined} The last connected timestamp or undefined if never connected.
    */
-  function getlastConnectedMts() {
+  function getLastConnectedMts() {
     return lastConnectedMts
   }
 
@@ -145,10 +152,11 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   // Return the public interface
   return Object.freeze({
     scheduleNextConnect,
+    markConnected,
     reset,
     stop,
     update,
-    lastConnectedMts: getlastConnectedMts,
+    lastConnectedMts: getLastConnectedMts,
     isStopped: getIsStopped,
     retryNumber: getRetryNumber,
   })

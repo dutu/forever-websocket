@@ -39,6 +39,7 @@ export class ForeverWebSocket extends EventEmitter {
   #listenersWebSocket = new Map()
   #propertyValues = {}
   #dispatchedEvents = new WeakSet()
+  #connectionManagerDisposer
 
   /**
    * Constructs a new WebSocket connection with enhanced features like automatic reconnection, ping management, and connection timeout handling.
@@ -249,19 +250,22 @@ export class ForeverWebSocket extends EventEmitter {
    * ws.once('open', () => ws.send('hello'))
    * await ws.connect()
    */
-  async connect() {
+  connect() {
+    return this.#connect(false)
+  }
+
+  async #connect(preserveReconnectState) {
     if (this.#pendingConnect || this.#isWebSocketOpen() || this.ws?.readyState === WebSocket.CONNECTING) {
       return
     }
 
     // Check if old WebSocket exists
     if (this.ws) {
-      // Cleanup event listeners
       this.#cleanupWebSocket()
     }
 
-    if (this.#reconnectManager?.isStopped()) {
-      this.#reconnectManager.reset()
+    if (!preserveReconnectState) {
+      this.#reconnectManager?.reset()
     }
 
     this.#stopConnectionManagers()
@@ -523,8 +527,7 @@ export class ForeverWebSocket extends EventEmitter {
     }
   }
 
-  #detachEventListener(eventName, { emitterCallback, onCallback, capture, method }) {
-    const socket = this.ws
+  #detachEventListener(eventName, { emitterCallback, onCallback, capture, method }, socket = this.ws) {
     if (!socket) return
 
     if (method === 'on' && typeof socket.on === 'function') {
@@ -543,15 +546,29 @@ export class ForeverWebSocket extends EventEmitter {
     // Capture the socket these handlers belong to, so events coming from a socket which has
     // been superseded in the meantime (e.g. by `connect()`) are ignored.
     const socket = this.ws
+    const disposers = []
+    this.#connectionManagerDisposer = { socket, disposers }
 
-    socket.addEventListener('open', (event) => {
+    const addEventListener = (eventName, listener) => {
+      disposers.push(() => socket.removeEventListener(eventName, listener))
+      socket.addEventListener(eventName, listener)
+    }
+    const addEmitterListener = (eventName, listener) => {
+      socket.on(eventName, listener)
+      const off = socket.off ?? socket.removeListener
+      if (typeof off === 'function') {
+        disposers.push(() => off.call(socket, eventName, listener))
+      }
+    }
+
+    addEventListener('open', (event) => {
       if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
       this.#handleSocketOpen()
     })
 
     // When a message is received, reset timeout manager
-    socket.addEventListener('message', (event) => {
+    addEventListener('message', (event) => {
       if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
       this.#timeoutManager?.reset()
     })
@@ -561,24 +578,28 @@ export class ForeverWebSocket extends EventEmitter {
     if (typeof socket.on === 'function') {
       // Node's ws emits 'error' before 'close' on handshake failure. Keep the error
       // handled so 'close' can drive reconnection even without a user listener.
-      socket.on('error', () => {})
+      addEmitterListener('error', () => {})
 
-      socket.on('pong', () => {
+      addEmitterListener('pong', () => {
         if (this.ws !== socket) return
         this.#timeoutManager?.reset()
       })
 
-      socket.on('ping', () => {
+      addEmitterListener('ping', () => {
         if (this.ws !== socket) return
         this.#timeoutManager?.reset()
       })
     }
 
     // When WebSocket closes, stop ping and timeout managers and schedule next reconnect if reconnect manager is defined and not stopped manually.
-    socket.addEventListener('close', (event) => {
+    addEventListener('close', (event) => {
       if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
 
       this.#stopConnectionManagers()
+      // Let close listeners finish before releasing the closed transport.
+      queueMicrotask(() => {
+        if (this.ws === socket) this.#releaseSocket(socket)
+      })
       this.#scheduleNextConnect()
     })
   }
@@ -594,44 +615,69 @@ export class ForeverWebSocket extends EventEmitter {
     }
   }
 
-  #cleanupWebSocket() {
+  #detachConnectionManagerListeners(socket) {
+    const disposer = this.#connectionManagerDisposer
+    if (disposer?.socket !== socket) return
+
+    this.#connectionManagerDisposer = undefined
+    for (const dispose of disposer.disposers.reverse()) {
+      try {
+        dispose()
+      } catch {
+        // Continue cleaning up the remaining listeners.
+      }
+    }
+  }
+
+  #detachSocketListeners(socket) {
     for (const [eventName, registrations] of this.#listenersWebSocket) {
       for (const registration of registrations) {
         try {
-          this.#detachEventListener(eventName, registration)
+          this.#detachEventListener(eventName, registration, socket)
         } catch {
-          // Continue cleaning up the old socket if a listener cannot be detached.
+          // Continue cleaning up the socket if a listener cannot be detached.
         }
       }
     }
 
-    // The old socket can still deliver events while its close handshake finishes.
     for (const name of eventHandlerNames) {
       const handler = this.#propertyValues[name]
       if (typeof handler !== 'function') continue
 
       try {
-        if (this.ws[name] === handler) this.ws[name] = null
+        if (socket[name] === handler) socket[name] = null
       } catch {
         // Continue cleanup if the socket does not support clearing this property.
       }
     }
 
+    this.#detachConnectionManagerListeners(socket)
+  }
+
+  #releaseSocket(socket) {
+    if (this.ws === socket) this.ws = null
+    this.#detachSocketListeners(socket)
+  }
+
+  #cleanupWebSocket(forceTerminate = false) {
+    const socket = this.ws
+    if (!socket) return
+
+    this.ws = null
+    this.#detachSocketListeners(socket)
+
     try {
       // Close the WebSocket if it's not already closed, using terminate if available for non-open states
-      if (this.ws.readyState !== WebSocket.CLOSED) {
-        if (this.ws.readyState !== WebSocket.OPEN && typeof this.ws.terminate === 'function') {
-          this.ws.terminate()
+      if (socket.readyState !== WebSocket.CLOSED) {
+        if ((forceTerminate || socket.readyState !== WebSocket.OPEN) && typeof socket.terminate === 'function') {
+          socket.terminate()
         } else {
-          this.ws.close()
+          socket.close()
         }
       }
-    } catch (error) {
+    } catch {
       // Handle or ignore the error silently without using console.log
     }
-
-    // Nullify the WebSocket instance to facilitate garbage collection
-    this.ws = null
   }
 
   /**
@@ -771,7 +817,7 @@ export class ForeverWebSocket extends EventEmitter {
         } finally {
           // A listener can stop this manager while the event is being emitted.
           if (!reconnectManager.isStopped()) {
-            this.connect()
+            this.#connect(true)
           }
         }
       },
@@ -935,11 +981,10 @@ export class ForeverWebSocket extends EventEmitter {
       // Release the caller even if the factory never settles.
       attempt?.resolveOnCancel?.()
       if (this.#pendingConnect === attempt && this.ws === socket) {
-        // Detach the socket before its close event can schedule a second retry.
+        // Detach the socket before its close event can reach user listeners or schedule a second retry.
         this.#pendingConnect = undefined
-        this.ws = null
         this.#stopConnectionManagers()
-        this.#abortSocket(socket)
+        this.#cleanupWebSocket(true)
         this.#scheduleNextConnect()
       }
     }

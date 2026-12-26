@@ -63,6 +63,59 @@ test('connectTimeout aborts a stuck connection and reconnects', async (t) => {
   assert.ok(sockets[0].terminatedCount > 0, 'the pending socket must be forcibly closed')
 })
 
+test('connectTimeout detaches a timed-out socket before its replacement opens', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  class DelayedCloseSocket extends EventTarget {
+    onclose = null
+
+    constructor(readyState) {
+      super()
+      this.readyState = readyState
+    }
+
+    close() {
+      if (this.readyState !== FakeSocket.CLOSED) this.readyState = FakeSocket.CLOSING
+    }
+
+    finishClose() {
+      this.readyState = FakeSocket.CLOSED
+      const event = new Event('close')
+      this.dispatchEvent(event)
+      this.onclose?.(event)
+    }
+  }
+
+  const original = new DelayedCloseSocket(FakeSocket.CONNECTING)
+  const replacement = new DelayedCloseSocket(FakeSocket.OPEN)
+  let attempts = 0
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    connectTimeout: 30,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket: () => ++attempts === 1 ? original : replacement,
+  })
+  t.after(() => ws.close())
+
+  const events = []
+  ws.on('connectTimeout', () => events.push('connectTimeout'))
+  ws.on('reconnected', () => events.push('reconnected'))
+  ws.on('close', () => events.push('close'))
+  ws.onclose = () => events.push('onclose')
+
+  await ws.connect()
+  t.mock.timers.tick(30)
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+
+  assert.equal(ws.ws, replacement)
+  assert.deepEqual(events, ['connectTimeout', 'reconnected'])
+
+  original.finishClose()
+  assert.deepEqual(events, ['connectTimeout', 'reconnected'],
+    'the timed-out socket must not emit close events after its replacement is active')
+})
+
 test('connectTimeout keeps a standalone Node.js retry alive while its factory is pending', () => {
   assert.match(runScenario('reconnect-after-factory-timeout.js'), /SCENARIO_OK reconnect after factory timeout/)
 })

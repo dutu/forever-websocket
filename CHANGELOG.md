@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+* A socket which exceeds `connectTimeout` is detached before retrying, so its late events cannot reach listeners after a replacement connects.
+* Calling `connect()` manually during reconnect backoff now cancels the pending retry and resets its retry state.
+* Closed and superseded sockets now release both internal connection handlers and application listener registrations.
+
 ## 1.1.0
 
 ### Fixed

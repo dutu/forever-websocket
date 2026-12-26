@@ -102,6 +102,9 @@ await ws.connect()
 >The method has no effect while the socket factory is pending or while the WebSocket is connecting or open.
 >Use [`refresh()`](#method-refreshcode-reason) to replace an existing socket.
 
+Calling `connect()` manually while a retry is waiting cancels that retry and resets the backoff.
+Automatic retries preserve their retry number and scheduled delay.
+
 After `close()` or `terminate()`, calling `connect()` starts a new connection
 and re-enables automatic retries if reconnect is configured. A failure during
 that first attempt can trigger a retry.
@@ -219,6 +222,7 @@ If the close handshake is still in progress when the retry starts, use `timeout`
 
 ### Event: `connectTimeout`
 Fires when the connection deadline expires, including while the socket factory is pending. The attempt is cancelled and a reconnect is attempted if reconnection is enabled. A pending factory can still finish, and the client closes any socket it returns after cancellation.
+Once the deadline expires, the client detaches the timed-out socket so its late events cannot affect a replacement connection.
 
 ## Development
 

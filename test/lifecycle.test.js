@@ -4,6 +4,14 @@ import { setImmediate } from 'node:timers/promises'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
+function assertNoSocketListeners(socket) {
+  for (const listeners of [socket._listeners, socket._onListeners]) {
+    for (const registrations of Object.values(listeners)) {
+      assert.equal(registrations.length, 0)
+    }
+  }
+}
+
 test('connect() called again while CONNECTING keeps the pending socket', async () => {
   let createdCount = 0
   const sockets = []
@@ -316,6 +324,38 @@ test('an already-open replacement emits reconnected and resets the backoff', asy
   assert.deepEqual(delays, [[1, 5], [2, 10], [1, 5]])
 })
 
+test('manual connect cancels a pending retry without emitting reconnected', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  const original = new FakeSocket('original')
+  const manual = new FakeSocket('manual')
+  const sockets = [original, manual]
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket: () => sockets.shift(),
+  })
+  t.after(() => ws.close())
+
+  const connecting = []
+  const reconnected = []
+  ws.on('connecting', (retryNumber) => connecting.push(retryNumber))
+  ws.on('reconnected', (retryNumber) => reconnected.push(retryNumber))
+
+  await ws.connect()
+  original.simulateOpen()
+  original.simulateClose()
+  await ws.connect()
+  assertNoSocketListeners(original)
+
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+  manual.simulateOpen()
+
+  assert.deepEqual(connecting, [])
+  assert.deepEqual(reconnected, [])
+})
+
 test('a superseded socket closing late does not schedule an extra reconnect', async () => {
   let createdCount = 0
   const sockets = []
@@ -344,3 +384,29 @@ test('a superseded socket closing late does not schedule an extra reconnect', as
 
   assert.equal(createdCount, 2, 'the late close of the superseded socket must not trigger a retry')
 })
+
+for (const method of ['close', 'terminate']) {
+  test(`${method}() releases internal and application listeners after close delivery`, async () => {
+    const sockets = []
+    const ws = new ForeverWebSocket('ws://x', {
+      automaticOpen: false,
+      reconnect: null,
+      createWebSocket: () => {
+        const socket = new FakeSocket(`socket${sockets.length + 1}`)
+        sockets.push(socket)
+        return socket
+      },
+    })
+    let closes = 0
+    ws.on('close', () => { closes += 1 })
+
+    await ws.connect()
+    sockets[0].simulateOpen()
+    ws[method]()
+    await delay(1)
+
+    assert.equal(closes, 1, 'close listeners must run before the socket is released')
+    assert.equal(ws.ws, null)
+    assertNoSocketListeners(sockets[0])
+  })
+}

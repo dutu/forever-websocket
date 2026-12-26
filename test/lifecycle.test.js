@@ -70,6 +70,43 @@ for (const method of ['close', 'terminate']) {
     assert.equal(ws.readyState, undefined)
     assert.equal(socket.readyState, FakeSocket.CLOSED)
   })
+
+  test(`connect() resumes retries after ${method}()`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+
+    const original = new FakeSocket()
+    const replacement = new FakeSocket()
+    let attempts = 0
+    const ws = new ForeverWebSocket('ws://x', {
+      automaticOpen: false,
+      reconnect: { initialDelay: 5, randomizeDelay: false },
+      createWebSocket: () => {
+        attempts += 1
+        if (attempts === 1) return original
+        if (attempts === 2) throw new Error('manual connection failed')
+        return replacement
+      },
+    })
+    const retries = []
+    ws.on('connecting', (retryNumber) => retries.push(retryNumber))
+
+    await ws.connect()
+    original.simulateOpen()
+    ws[method]()
+    await Promise.resolve()
+    t.mock.timers.tick(5)
+    assert.equal(attempts, 1)
+
+    await ws.connect()
+    assert.equal(attempts, 2)
+    t.mock.timers.tick(5)
+    await Promise.resolve()
+
+    assert.deepEqual(retries, [1])
+    assert.equal(ws.ws, replacement)
+    replacement.simulateOpen()
+    ws.close()
+  })
 }
 
 test('a late factory rejection leaves a newer connection in place', async () => {

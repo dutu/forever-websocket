@@ -85,6 +85,10 @@ In this case, method `connect()` needs to be used to create the WebSocket and co
 >The method has no effect while the socket factory is pending or while the WebSocket is connecting or open.
 >Use [`refresh()`](#method-refreshcode-reason) to replace an existing socket.
 
+After `close()` or `terminate()`, calling `connect()` starts a new connection
+and re-enables automatic retries if reconnect is configured. A failure during
+that first attempt can trigger a retry.
+
 <br>
 
 ### Method: `send(data)`

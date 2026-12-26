@@ -269,6 +269,10 @@ export class ForeverWebSocket extends EventEmitter {
       this.#cleanupWebSocket()
     }
 
+    if (this.#reconnectManager?.isStopped()) {
+      this.#reconnectManager.reset()
+    }
+
     this.#stopConnectionManagers()
     const attempt = Symbol('connect')
     this.#pendingConnect = attempt

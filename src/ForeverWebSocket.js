@@ -242,21 +242,13 @@ export class ForeverWebSocket extends EventEmitter {
    * is already connecting or open, the function returns early. Use `refresh()` to replace an
    * existing socket.
    *
-   * @returns {Promise<void>} A promise for setting up the socket. Wait for the `open` event
-   *                          before sending messages.
+   * @returns {Promise<void>} A promise for socket setup when starting a new connection.
+   *                          The socket can still be `CONNECTING` when the promise resolves.
    *
    * @example
-   * // Assuming an instance of the class has been created
-   * await instance.connect();
-   * // The socket has been set up and may still be connecting.
-   *
-   * @example
-   * // It's recommended to call `connect` when initially setting up the WebSocket communication,
-   * // or if you need to manually reconnect after a disconnect.
-   * instance.on('disconnected', async () => {
-   *   console.log('WebSocket disconnected. Attempting to reconnect...');
-   *   await instance.connect();
-   * });
+   * const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })
+   * ws.once('open', () => ws.send('hello'))
+   * await ws.connect()
    */
   async connect() {
     if (this.#pendingConnect || this.#isWebSocketOpen() || this.ws?.readyState === WebSocket.CONNECTING) {

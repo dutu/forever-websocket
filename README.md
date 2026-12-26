@@ -77,10 +77,18 @@ The client forwards transport methods where available and adds the methods below
 
 
 ### Method: `connect()`
-Connects the WebSocket. 
+Starts a WebSocket connection. Call it to start the first connection when
+`automaticOpen` is `false`.
 
-When `ForeverWebsocket` is created with `automaticOpen = false` in the constructor, underlying WebSocket objects is not created.
-In this case, method `connect()` needs to be used to create the WebSocket and connect it to the server.
+`await connect()` waits for socket setup. The socket can still be `CONNECTING`
+when the promise resolves. To send as soon as the connection opens, register an
+`open` listener before calling `connect()`.
+
+```js
+const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })
+ws.once('open', () => ws.send('hello'))
+await ws.connect()
+```
 
 >The method has no effect while the socket factory is pending or while the WebSocket is connecting or open.
 >Use [`refresh()`](#method-refreshcode-reason) to replace an existing socket.

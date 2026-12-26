@@ -457,11 +457,12 @@ export class ForeverWebSocket extends EventEmitter {
       options = { capture, once, passive: options?.passive, signal: options?.signal }
     }
 
+    const signal = eventTarget && options.signal
     const owner = this
     const onCallback = once ? emitterCallback : listener
     const registration = { listener, options, method, capture, emitterCallback, onCallback }
     function emitterCallback(...args) {
-      if (eventTarget && options.signal?.aborted) return
+      if (signal?.aborted) return
 
       // Consume this registration before invoking it, including on a reentrant emit.
       if (!once || owner.#removeEventListenerRegistration(eventName, registration)) {
@@ -477,6 +478,18 @@ export class ForeverWebSocket extends EventEmitter {
     this.#listenersWebSocket.set(eventName, registrations)
     registrations.add(registration)
     super.on(eventName, emitterCallback)
+
+    if (signal) {
+      const abort = () => {
+        if (signal.aborted) this.#removeEventListenerRegistration(eventName, registration)
+      }
+      registration.removeAbortListener = () => signal.removeEventListener('abort', abort)
+      if (signal.aborted) {
+        abort()
+      } else {
+        signal.addEventListener('abort', abort)
+      }
+    }
     return this
   }
 
@@ -486,6 +499,7 @@ export class ForeverWebSocket extends EventEmitter {
 
     if (registrations.size === 0) this.#listenersWebSocket.delete(eventName)
     super.off(eventName, registration.emitterCallback)
+    registration.removeAbortListener?.()
     this.#detachEventListener(eventName, registration)
     return true
   }

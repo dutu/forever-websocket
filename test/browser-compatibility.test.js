@@ -33,6 +33,24 @@ test('EventTarget sockets support EventEmitter listeners and EventListener objec
   assert.deepEqual(calls, ['first', 'once: first'])
 })
 
+test('aborting before connecting removes the listener from the client registry', () => {
+  const client = new ForeverWebSocket('ws://x', { automaticOpen: false })
+  const controller = new AbortController()
+  const listener = () => assert.fail('aborted listener was called')
+
+  client.addEventListener('message', listener, { signal: controller.signal })
+  controller.signal.dispatchEvent(new Event('abort'))
+  assert.deepEqual(client.listeners('message'), [listener])
+  controller.abort()
+  client.addEventListener('message', listener, { signal: controller.signal })
+
+  assert.deepEqual(client.listeners('message'), [])
+  assert.equal(client.listenerCount('message'), 0)
+  assert.deepEqual(client.eventNames(), [])
+  assert.equal(client.emit('message'), false)
+  client.dispatchEvent(new Event('message'))
+})
+
 test('dispatchEvent delivers before connecting and preserves cancellation on a live socket', async () => {
   const socket = new EventTarget()
   const client = new ForeverWebSocket('ws://x', {

@@ -101,6 +101,24 @@ test('a pending EventTarget one-shot listener survives a real reconnect', { time
   assert.equal(ws.listenerCount('message'), 0)
 })
 
+test('abort removes only its registration from a live EventTarget socket and future sockets', { timeout: 5000 }, async (t) => {
+  const { ws, peer, reconnect } = await createRealConnection(t, WebSocket)
+  const controller = new AbortController()
+  const messages = []
+  const listener = (event) => messages.push(event.data)
+  ws.addEventListener('message', listener, { signal: controller.signal })
+  ws.addEventListener('message', listener, true)
+  await sendMessage(ws, peer, 'before abort')
+
+  controller.abort()
+  assert.deepEqual(ws.listeners('message'), [listener])
+  await sendMessage(ws, peer, 'after abort')
+  const replacement = await reconnect()
+  await sendMessage(ws, replacement, 'after reconnect')
+
+  assert.deepEqual(messages, ['before abort', 'before abort', 'after abort', 'after reconnect'])
+})
+
 test('removeEventListener matches capture on the live and replacement sockets', { timeout: 5000 }, async (t) => {
   const { ws, peer, reconnect } = await createRealConnection(t)
   const messages = []

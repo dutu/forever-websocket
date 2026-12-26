@@ -160,6 +160,8 @@ Aliases of [`on()`](https://nodejs.org/api/events.html#emitteroneventname-listen
 
 Listeners registered with `on()` or `addEventListener()` are also carried across reconnects. A listener registered with `once()` or `addEventListener()` with `{ once: true }` stays registered until its first invocation, even if the socket reconnects first.
 
+Pass `{ signal }` to `addEventListener()` to remove the registration from the client and current socket when the signal aborts. An already-aborted signal skips registration.
+
 Each call to `on()` registers a separate listener, even when the callback is the same. Each call to `off(eventName, listener)` removes one registration.
 
 `removeEventListener(eventName, listener, options)` matches an `addEventListener()` registration by event name, callback, and capture value. Pass a boolean or an options object with a `capture` property. Capture defaults to `false`.

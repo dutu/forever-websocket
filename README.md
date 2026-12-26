@@ -56,13 +56,13 @@ Parameters:
 | `options.reconnect.maxDelay`       | number        | \<optional\> | `10000`         | Maximum delay in milliseconds|
 | `options.reconnect.randomizeDelay` | boolean       | \<optional\> | `true`          | Whether to apply randomization (up to +20%) to the reconnection delay|
 |  `options.timeout`                 | number        | \<optional\> | no timeout      | Timeout in milliseconds after which the websockets reconnects when no messages are received|
-|  `options.connectTimeout`          | number        | \<optional\> | no connect timeout | Timeout in milliseconds for establishing the connection. If the connection is not open within this period, event `connectTimeout` is emitted, the pending connection is closed and a reconnect is attempted (if reconnection is enabled). When using node.js, the underlying `ws` `handshakeTimeout` option is passed through to the WebSocket as well|
+|  `options.connectTimeout`          | number        | \<optional\> | no connect timeout | Timeout in milliseconds for establishing the connection, including time spent waiting for `createWebSocket`. See the [`connectTimeout` event](#event-connecttimeout). In Node.js, the underlying `ws` `handshakeTimeout` option is also passed through to the WebSocket|
 | `options.ping`                     | object        | \<optional\> | no ping         | Controls how ping are sent to websocket server|
 | `options.ping.interval`            | number        | \<optional\> |                 | Ping interval value in milliseconds|
 | `options.ping.data`                | array \| number \| object \| string \| ArrayBuffer \| buffer | \<optional\> |                 | The data to send in the ping frame|
 | `options.ping.pingFrame`           | boolean       | \<optional\> | `false`         | Specifies whether ping should be sent as a ping frame. `frame` is accepted as an alias|
 | `options.ping.mask`                | boolean       | \<optional\> |  | Specifies whether `data` should be masked or not|
-| `options.createWebSocket`          | function      | \<optional\> |                 | Functions which returns a WebSocket instance. If present it will be called when a new WebSocket is needed when reconnecting. The function could be useful in situations when the new WebSocket connection needs to be created with different parameters when reconnecting (e.g. a timestamp in the headers, or different URL)|
+| `options.createWebSocket`          | function      | \<optional\> |                 | Factory that returns a new WebSocket or a promise for one. It runs whenever a new socket is needed and can supply connection-specific parameters such as a URL or headers|
 
 
 [^1]: Standard WebSocket options are supported, in addition options described here are implemented
@@ -80,8 +80,8 @@ Connects the WebSocket.
 When `ForeverWebsocket` is created with `automaticOpen = false` in the constructor, underlying WebSocket objects is not created.
 In this case, method `connect()` needs to be used to create the WebSocket and connect it to the server.
 
->The method has no effect if the WebSocket is already open, or if it is still being established (`CONNECTING`).
->Use [`refresh()`](#method-refreshcode-reason) to force a new connection.
+>The method has no effect while the socket factory is pending or while the WebSocket is connecting or open.
+>Use [`refresh()`](#method-refreshcode-reason) to replace an existing socket.
 
 <br>
 
@@ -100,6 +100,7 @@ Calls Websocket `close()`. When event `close` is emitted, WebSocket is re-newed 
 ### Method: `close(code, reason)`
 Calls Websocket `close()`. Reconnection is not attempted.
 
+If the socket factory is pending, the attempt is cancelled and any socket it later returns is closed.
 
 <br>
 
@@ -107,6 +108,7 @@ Calls Websocket `close()`. Reconnection is not attempted.
 Calls Websocket `terminate()`. Reconnection is not attempted.
 > Some WebSocket implementations do not support `terminate()`, in such case `close()` is called instead.
 
+If the socket factory is pending, the attempt is cancelled and any socket it later returns is terminated or closed.
 
 <br>
 
@@ -177,7 +179,7 @@ It is emitted when timout occurs. After the event is emitted the WebSocket conne
 <br>
 
 ### Event: `connectTimeout`
-It is emitted when the connection was not established within `options.connectTimeout` milliseconds. After the event is emitted the pending connection is closed and a reconnect will be attempted if reconnection is configured.
+Fires when the connection deadline expires, including while the socket factory is pending. The attempt is cancelled and a reconnect is attempted if reconnection is enabled. A pending factory can still finish, and the client closes any socket it returns after cancellation.
 
 ## Development
 

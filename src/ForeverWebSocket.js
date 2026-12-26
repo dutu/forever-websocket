@@ -36,6 +36,7 @@ export class ForeverWebSocket extends EventEmitter {
   #timeoutManager
   #pingManager
   #connectTimeoutManager
+  #pendingConnect
   // stores WebSocket registered listeners, which will be re-registered when a new WebSocket connection is established at reconnect
   #listenersWebSocket = {}
   // stores property values (e.g. `binaryType`) set before the underlying WebSocket exists
@@ -69,7 +70,7 @@ export class ForeverWebSocket extends EventEmitter {
    * @param {boolean} [options.ping.pingFrame=false] - Whether to send the ping as a WebSocket ping frame. `frame` is accepted as an alias.
    * @param {boolean} [options.ping.mask] - Whether to mask the ping data.
    *
-   * @param {function} [options.createWebSocket] - A function that returns a new WebSocket instance, allowing for custom WebSocket creation logic upon reconnection.
+   * @param {function} [options.createWebSocket] - A function that returns a new WebSocket instance or a promise for one.
    *
    * @example
    * const ws = new ForeverWebSocket('ws://example.com', 'protocol', {
@@ -188,23 +189,17 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   /**
-   * Initiates a connection to the WebSocket server. If a connection is already open, or is still
-   * being established (`CONNECTING`), the function returns early without tearing down the existing
-   * WebSocket. Use `refresh()` to force a new connection. This method is responsible for
-   * setting up a new WebSocket connection, including cleaning up any previous connections,
-   * reinitializing connection managers, and reattaching event listeners and custom event handlers.
+   * Initiates a connection to the WebSocket server. If a socket factory is pending or the socket
+   * is already connecting or open, the function returns early. Use `refresh()` to replace an
+   * existing socket.
    *
-   * It ensures that the WebSocket is properly connected and ready for communication, handling
-   * all necessary steps to establish a robust and responsive connection. This method is ideal
-   * for initiating or reinitiating the WebSocket connection in a reliable manner.
-   *
-   * @returns {Promise<void>} A promise that resolves once the connection has been successfully
-   *                          established, or immediately if the connection is already open.
+   * @returns {Promise<void>} A promise for setting up the socket. Wait for the `open` event
+   *                          before sending messages.
    *
    * @example
    * // Assuming an instance of the class has been created
    * await instance.connect();
-   * // The WebSocket is now connected, and the instance is ready to send and receive messages.
+   * // The socket has been set up and may still be connecting.
    *
    * @example
    * // It's recommended to call `connect` when initially setting up the WebSocket communication,
@@ -215,9 +210,7 @@ export class ForeverWebSocket extends EventEmitter {
    * });
    */
   async connect() {
-    // Check if the WebSocket is already open or still establishing a connection
-    if (this.#isWebSocketOpen() || this.ws?.readyState === WebSocket.CONNECTING) {
-      // Return (don't connect/reconnect)
+    if (this.#pendingConnect || this.#isWebSocketOpen() || this.ws?.readyState === WebSocket.CONNECTING) {
       return
     }
 
@@ -227,35 +220,46 @@ export class ForeverWebSocket extends EventEmitter {
       this.#cleanupWebSocket()
     }
 
-    // Stop ping, timout and connect timeout managers, will activate them again when needed
     this.#stopConnectionManagers()
+    const attempt = Symbol('connect')
+    this.#pendingConnect = attempt
+    this.#connectTimeoutManager?.start()
 
-    // Create new WebSocket
+    let socket
     try {
       if (this.#optionsExtended.createWebSocket) {
-        this.ws = await this.#optionsExtended.createWebSocket()
+        socket = await this.#optionsExtended.createWebSocket()
       } else {
-        this.ws = new WebSocket(this.#address, this.#protocol, this.#optionsWebSocket)
+        socket = new WebSocket(this.#address, this.#protocol, this.#optionsWebSocket)
       }
     } catch (error) {
+      if (this.#pendingConnect !== attempt) return
+
       try {
         this.emit('error', error)
       } finally {
-        // Recovery must run even if a listener of the `error` event throws
-        this.#handleConnectFailure()
+        // An error listener can close this attempt and start another one.
+        if (this.#pendingConnect === attempt) {
+          this.#pendingConnect = undefined
+          this.#handleConnectFailure()
+        }
       }
 
       return
     }
 
-    // Apply properties (e.g. `binaryType`) that were set before the WebSocket existed
-    this.#applyPendingPropertyValues()
-
-    // Arm the connect timeout if configured; it is stopped when the connection is open
-    if (this.#optionsExtended.connectTimeout > 0) {
-      this.#ensureConnectTimeoutManager().start()
+    if (this.#pendingConnect !== attempt) {
+      this.#abortSocket(socket)
+      return
     }
 
+    this.#pendingConnect = undefined
+    this.ws = socket
+    if (this.#isWebSocketOpen()) {
+      this.#connectTimeoutManager?.stop()
+    }
+
+    this.#applyPendingPropertyValues()
     this.#reattachConnectionManagers()
     this.#reattachEventListeners()
     this.#assignCustomEventHandlers()
@@ -280,6 +284,7 @@ export class ForeverWebSocket extends EventEmitter {
    * @param {string} [reason] - An optional string providing a human-readable explanation of why the connection is closing.
    */
   close(code, reason) {
+    this.#pendingConnect = undefined
     this.#stopConnectionManagers()
     this.#reconnectManager?.stop()
     this.ws?.close(code, reason)
@@ -291,6 +296,7 @@ export class ForeverWebSocket extends EventEmitter {
    * For some browser WebSocket implementation this method is not available, in which case internally this calls `WebSocket.close()`.
    */
   terminate() {
+    this.#pendingConnect = undefined
     this.#stopConnectionManagers()
     this.#reconnectManager?.stop()
     if (typeof this.ws?.terminate === 'function') {
@@ -313,7 +319,7 @@ export class ForeverWebSocket extends EventEmitter {
    * @param {number|null} [options.timeout] - The timeout in milliseconds for detecting loss of connection. A timeout event is triggered if no messages are received within this period. Pass `null` or `0` to disable it.
    * @param {number|null} [options.connectTimeout] - The timeout in milliseconds for establishing the connection. Pass `null` or `0` to disable it.
    * @param {object|null} [options.ping] - Configuration for sending ping messages to maintain the connection. Pass `null` to disable pings.
-   * @param {function} [options.createWebSocket] - A function that returns a new WebSocket instance, allowing for custom WebSocket creation logic upon reconnection.
+   * @param {function} [options.createWebSocket] - A function that returns a new WebSocket instance or a promise for one.
    */
   updateOptions(options) {
     if (!isObject(options)) {
@@ -354,7 +360,7 @@ export class ForeverWebSocket extends EventEmitter {
       } else {
         this.#optionsExtended.connectTimeout = options.connectTimeout
         this.#ensureConnectTimeoutManager().update({ timeout: options.connectTimeout })
-        if (this.ws?.readyState === WebSocket.CONNECTING) {
+        if (this.#pendingConnect || this.ws?.readyState === WebSocket.CONNECTING) {
           this.#connectTimeoutManager.start()
         }
       }
@@ -815,27 +821,37 @@ export class ForeverWebSocket extends EventEmitter {
     Called when a connection is not established within the configured `connectTimeout`.
   */
   #handleConnectTimeout() {
+    const attempt = this.#pendingConnect
+    const socket = this.ws
     try {
       this.emit('connectTimeout')
     } finally {
-      // Detach the pending WebSocket first, so its (late) `close` event does not schedule a second reconnect
-      const socket = this.ws
-      this.ws = null
-      this.#stopConnectionManagers()
-
-      if (socket) {
-        try {
-          if (typeof socket.terminate === 'function') {
-            socket.terminate()
-          } else {
-            socket.close()
-          }
-        } catch (error) {
-          // Ignore errors while forcing the pending connection closed
-        }
+      if (this.#pendingConnect === attempt && this.ws === socket) {
+        // Detach the socket before its close event can schedule a second retry.
+        this.#pendingConnect = undefined
+        this.ws = null
+        this.#stopConnectionManagers()
+        this.#abortSocket(socket)
+        this.#scheduleNextConnect()
       }
+    }
+  }
 
-      this.#scheduleNextConnect()
+  #abortSocket(socket) {
+    if (!socket) return
+
+    try {
+      // Aborting a Node.js handshake can emit an error before a late socket has any listeners.
+      if (typeof socket.on === 'function') {
+        socket.on('error', () => {})
+      }
+      if (typeof socket.terminate === 'function') {
+        socket.terminate()
+      } else {
+        socket.close()
+      }
+    } catch {
+      // Ignore errors while forcing the pending connection closed.
     }
   }
 

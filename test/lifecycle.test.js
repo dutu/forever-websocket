@@ -27,6 +27,72 @@ test('connect() called again while CONNECTING keeps the pending socket', async (
   assert.equal(sockets[0].closedCount, 0)
 })
 
+test('connect() invokes the factory once while it is pending', async () => {
+  const { promise, resolve } = Promise.withResolvers()
+  let createdCount = 0
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    createWebSocket: () => {
+      createdCount += 1
+      return promise
+    },
+  })
+
+  const connecting = ws.connect()
+  const duplicate = ws.connect()
+  const socket = new FakeSocket()
+  resolve(socket)
+  await Promise.all([connecting, duplicate])
+
+  assert.equal(createdCount, 1)
+  assert.equal(ws.ws, socket)
+})
+
+for (const method of ['close', 'terminate']) {
+  test(`${method}() discards a socket returned by a pending factory`, async () => {
+    const { promise, resolve } = Promise.withResolvers()
+    const ws = new ForeverWebSocket('ws://x', {
+      automaticOpen: false,
+      connectTimeout: 10,
+      createWebSocket: () => promise,
+    })
+    let timeouts = 0
+    ws.on('connectTimeout', () => { timeouts += 1 })
+
+    const connecting = ws.connect()
+    ws[method]()
+    await delay(30)
+    const socket = new FakeSocket()
+    resolve(socket)
+    await connecting
+
+    assert.equal(timeouts, 0)
+    assert.equal(ws.readyState, undefined)
+    assert.equal(socket.readyState, FakeSocket.CLOSED)
+  })
+}
+
+test('a late factory rejection leaves a newer connection in place', async () => {
+  const { promise, reject } = Promise.withResolvers()
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    createWebSocket: () => promise,
+  })
+  const errors = []
+  ws.on('error', (error) => errors.push(error))
+
+  const oldConnect = ws.connect()
+  ws.close()
+  const socket = new FakeSocket()
+  ws.updateOptions({ createWebSocket: () => socket })
+  await ws.connect()
+  reject(new Error('late factory rejection'))
+  await oldConnect
+
+  assert.equal(ws.ws, socket)
+  assert.deepEqual(errors, [])
+})
+
 test('retryNumber increases across attempts and `reconnected` is emitted', async () => {
   const retryNumbers = []
   const sockets = []

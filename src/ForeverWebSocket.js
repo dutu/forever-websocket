@@ -242,7 +242,7 @@ export class ForeverWebSocket extends EventEmitter {
    *
    * @returns {Promise<void>} A promise for socket setup when starting a new connection.
    *                          The socket can still be `CONNECTING` when the promise resolves.
-   *                          If the factory times out, the promise resolves when the attempt is cancelled.
+   *                          The promise also resolves if the attempt is cancelled while waiting for the factory.
    *
    * @example
    * const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })
@@ -266,7 +266,7 @@ export class ForeverWebSocket extends EventEmitter {
 
     this.#stopConnectionManagers()
     return new Promise((resolve, reject) => {
-      const attempt = { resolve }
+      const attempt = { resolveOnCancel: resolve }
       this.#pendingConnect = attempt
       this.#connectTimeoutManager?.start()
       this.#createAndAttachSocket(attempt).then(resolve, reject)
@@ -284,6 +284,8 @@ export class ForeverWebSocket extends EventEmitter {
     } catch (error) {
       if (this.#pendingConnect !== attempt) return
 
+      // The factory has finished. Preserve errors thrown by a listener that closes the client.
+      attempt.resolveOnCancel = undefined
       try {
         this.emit('error', error)
       } finally {
@@ -332,7 +334,7 @@ export class ForeverWebSocket extends EventEmitter {
    * @param {string} [reason] - An optional string providing a human-readable explanation of why the connection is closing.
    */
   close(code, reason) {
-    this.#pendingConnect = undefined
+    this.#cancelPendingConnect()
     this.#stopConnectionManagers()
     this.#reconnectManager?.stop()
     this.ws?.close(code, reason)
@@ -344,7 +346,7 @@ export class ForeverWebSocket extends EventEmitter {
    * For some browser WebSocket implementation this method is not available, in which case internally this calls `WebSocket.close()`.
    */
   terminate() {
-    this.#pendingConnect = undefined
+    this.#cancelPendingConnect()
     this.#stopConnectionManagers()
     this.#reconnectManager?.stop()
     if (typeof this.ws?.terminate === 'function') {
@@ -893,7 +895,7 @@ export class ForeverWebSocket extends EventEmitter {
       this.emit('connectTimeout')
     } finally {
       // Release the caller even if the factory never settles.
-      attempt?.resolve()
+      attempt?.resolveOnCancel?.()
       if (this.#pendingConnect === attempt && this.ws === socket) {
         // Detach the socket before its close event can schedule a second retry.
         this.#pendingConnect = undefined
@@ -903,6 +905,12 @@ export class ForeverWebSocket extends EventEmitter {
         this.#scheduleNextConnect()
       }
     }
+  }
+
+  #cancelPendingConnect() {
+    const attempt = this.#pendingConnect
+    this.#pendingConnect = undefined
+    attempt?.resolveOnCancel?.()
   }
 
   #abortSocket(socket) {

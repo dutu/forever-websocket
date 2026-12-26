@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers/promises'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
@@ -49,6 +50,18 @@ test('connect() invokes the factory once while it is pending', async () => {
 })
 
 for (const method of ['close', 'terminate']) {
+  test(`${method}() resolves connect() when the factory never settles`, async () => {
+    const ws = new ForeverWebSocket('ws://x', {
+      automaticOpen: false,
+      createWebSocket: () => new Promise(() => {}),
+    })
+
+    const connecting = ws.connect()
+    ws[method]()
+
+    assert.equal(await Promise.race([connecting, setImmediate('pending')]), undefined)
+  })
+
   test(`${method}() discards a socket returned by a pending factory`, async () => {
     const { promise, resolve } = Promise.withResolvers()
     const ws = new ForeverWebSocket('ws://x', {
@@ -61,10 +74,11 @@ for (const method of ['close', 'terminate']) {
 
     const connecting = ws.connect()
     ws[method]()
+    await connecting
     await delay(30)
     const socket = new FakeSocket()
     resolve(socket)
-    await connecting
+    await setImmediate()
 
     assert.equal(timeouts, 0)
     assert.equal(ws.readyState, undefined)
@@ -120,14 +134,28 @@ test('a late factory rejection leaves a newer connection in place', async () => 
 
   const oldConnect = ws.connect()
   ws.close()
+  await oldConnect
   const socket = new FakeSocket()
   ws.updateOptions({ createWebSocket: () => socket })
   await ws.connect()
   reject(new Error('late factory rejection'))
-  await oldConnect
+  await setImmediate()
 
   assert.equal(ws.ws, socket)
   assert.deepEqual(errors, [])
+})
+
+test('connect() rejects when an error listener closes the client and throws', async () => {
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    createWebSocket: async () => { throw new Error('factory failed') },
+  })
+  ws.on('error', () => {
+    ws.close()
+    throw new Error('error listener failed')
+  })
+
+  await assert.rejects(ws.connect(), /error listener failed/)
 })
 
 test('retryNumber increases across attempts and `reconnected` is emitted', async () => {

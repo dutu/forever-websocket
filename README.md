@@ -84,10 +84,11 @@ Starts a WebSocket connection. Call it to start the first connection when
 `automaticOpen` is `false`.
 
 `await connect()` waits for socket setup. The socket can still be `CONNECTING`
-when the promise resolves. If `connectTimeout` expires while the factory is
-pending, the promise resolves when that attempt is cancelled. Automatic retries
-proceed independently. To send as soon as the connection opens, register an
-`open` listener before calling `connect()`.
+when the promise resolves. If `close()`, `terminate()`, or `connectTimeout`
+cancels the attempt while the factory is pending, the promise resolves with
+`undefined`. Automatic retries after a timeout proceed independently. To send
+as soon as the connection opens, register an `open` listener before calling
+`connect()`.
 
 ```js
 const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers/promises'
 import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
@@ -60,7 +61,7 @@ test('connectTimeout aborts a stuck connection and reconnects', async () => {
   assert.ok(sockets[0].terminatedCount > 0, 'the pending socket must be forcibly closed')
 })
 
-test('connectTimeout retries while the factory is pending and discards its late socket', async (t) => {
+test('connectTimeout settles connect() while the factory is pending and retries', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { promise, resolve } = Promise.withResolvers()
   const replacement = new FakeSocket('replacement')
@@ -80,14 +81,19 @@ test('connectTimeout retries while the factory is pending and discards its late 
   const connecting = ws.connect()
   t.mock.timers.tick(30)
   assert.equal(timeouts, 1)
+  assert.equal(await Promise.race([connecting, setImmediate('pending')]), undefined)
+  assert.equal(createdCount, 1)
+
   t.mock.timers.tick(5)
   await Promise.resolve()
   assert.equal(createdCount, 2)
   assert.equal(ws.ws, replacement)
+  replacement.simulateOpen()
+  assert.equal(ws.readyState, FakeSocket.OPEN)
 
   const lateSocket = new FakeSocket('late socket')
   resolve(lateSocket)
-  await connecting
+  await Promise.resolve()
 
   assert.equal(ws.ws, replacement)
   assert.equal(lateSocket.readyState, FakeSocket.CLOSED)

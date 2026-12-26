@@ -242,6 +242,7 @@ export class ForeverWebSocket extends EventEmitter {
    *
    * @returns {Promise<void>} A promise for socket setup when starting a new connection.
    *                          The socket can still be `CONNECTING` when the promise resolves.
+   *                          If the factory times out, the promise resolves when the attempt is cancelled.
    *
    * @example
    * const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })
@@ -264,10 +265,15 @@ export class ForeverWebSocket extends EventEmitter {
     }
 
     this.#stopConnectionManagers()
-    const attempt = Symbol('connect')
-    this.#pendingConnect = attempt
-    this.#connectTimeoutManager?.start()
+    return new Promise((resolve, reject) => {
+      const attempt = { resolve }
+      this.#pendingConnect = attempt
+      this.#connectTimeoutManager?.start()
+      this.#createAndAttachSocket(attempt).then(resolve, reject)
+    })
+  }
 
+  async #createAndAttachSocket(attempt) {
     let socket
     try {
       if (this.#optionsExtended.createWebSocket) {
@@ -886,6 +892,8 @@ export class ForeverWebSocket extends EventEmitter {
     try {
       this.emit('connectTimeout')
     } finally {
+      // Release the caller even if the factory never settles.
+      attempt?.resolve()
       if (this.#pendingConnect === attempt && this.ws === socket) {
         // Detach the socket before its close event can schedule a second retry.
         this.#pendingConnect = undefined

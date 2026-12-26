@@ -7,10 +7,8 @@ import { createPingFactory } from './factories/ping.js'
 import { createTimeoutFactory} from './factories/timeout.js'
 import { createConnectTimeoutFactory } from './factories/connectTimeout.js'
 
-const addListenerMethods = {
-  once: 'once',
-  on: 'on',
-  addEventListener: 'addEventListener',
+function getCapture(options) {
+  return typeof options === 'boolean' ? options : Boolean(options?.capture)
 }
 
 /**
@@ -38,7 +36,7 @@ export class ForeverWebSocket extends EventEmitter {
   #connectTimeoutManager
   #pendingConnect
   // stores WebSocket registered listeners, which will be re-registered when a new WebSocket connection is established at reconnect
-  #listenersWebSocket = {}
+  #listenersWebSocket = new Map()
   // stores property values (e.g. `binaryType`) set before the underlying WebSocket exists
   #pendingPropertyValues = {}
 
@@ -117,10 +115,7 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   on(eventName, listener, options) {
-    this.#registerEventListener(eventName, listener, options, addListenerMethods.on)
-    this.#attachEventListener(eventName, listener, options, addListenerMethods.on)
-    super.on(eventName, listener)
-    return this
+    return this.#registerEventListener(eventName, listener, options, 'on')
   }
 
   /**
@@ -133,24 +128,25 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   addEventListener(eventName, listener, options) {
-    this.#registerEventListener(eventName, listener, options, addListenerMethods.addEventListener)
-    this.#attachEventListener(eventName, listener, options, addListenerMethods.addEventListener)
-    super.on(eventName, listener)
-    return this
+    return this.#registerEventListener(eventName, listener, options, 'addEventListener')
   }
 
   once(eventName, listener, options) {
-    const optionsToUse = { ...(options || {}), once: true }
-    this.#registerEventListener(eventName, listener, optionsToUse, addListenerMethods.once)
-    this.#attachEventListener(eventName, listener, optionsToUse, addListenerMethods.once)
-    super.once(eventName, listener)
-    return this
+    return this.#registerEventListener(eventName, listener, options, 'on', true)
   }
 
-  off(eventName, listener, options, once) {
-    this.#deregisterEventListener(eventName, listener)
-    this.#detachEventListener(eventName, listener)
-    super.off(eventName, listener)
+  listeners(eventName) {
+    return Array.from(this.#listenersWebSocket.get(eventName) ?? [], ({ listener }) => listener)
+  }
+
+  off(eventName, listener) {
+    if (!listener) return this.removeAllListeners(eventName)
+
+    const registrations = this.#listenersWebSocket.get(eventName)
+    const registration = registrations && [...registrations].findLast((entry) => entry.listener === listener)
+    if (registration) {
+      this.#removeEventListenerRegistration(eventName, registration)
+    }
     return this
   }
 
@@ -159,14 +155,31 @@ export class ForeverWebSocket extends EventEmitter {
    *
    * @returns {this}
    */
-  removeListener(eventName, listener, options, once) {
-    return this.off(eventName, listener, options, once)
+  removeListener(eventName, listener) {
+    return this.off(eventName, listener)
   }
 
-  removeEventListener(eventName, listener, options, once) {
-    this.#deregisterEventListener(eventName, listener, options, once)
-    this.#detachEventListener(eventName, listener, options)
-    super.off(eventName, listener)
+  removeEventListener(eventName, listener, options) {
+    const registrations = this.#listenersWebSocket.get(eventName)
+    if (!registrations) return this
+
+    const capture = getCapture(options)
+    for (const registration of [...registrations]) {
+      if (registration.method === 'addEventListener' && registration.listener === listener &&
+          registration.capture === capture) {
+        this.#removeEventListenerRegistration(eventName, registration)
+      }
+    }
+    return this
+  }
+
+  removeAllListeners(eventName) {
+    const names = eventName === undefined ? [...this.#listenersWebSocket.keys()] : [eventName]
+    for (const name of names) {
+      for (const registration of [...(this.#listenersWebSocket.get(name) ?? [])]) {
+        this.#removeEventListenerRegistration(name, registration)
+      }
+    }
     return this
   }
 
@@ -388,48 +401,66 @@ export class ForeverWebSocket extends EventEmitter {
     }
   }
 
-  #registerEventListener(eventName, listener, options, addListenerMethod) {
-    // Add listener to listeners array, so that it can be added later when a new WebSocket object is created at reconnect
-    this.#listenersWebSocket[eventName] ??= []
-    this.#listenersWebSocket[eventName].push({ listener, options, addListenerMethod })
-  }
+  #registerEventListener(eventName, listener, options, method, once = options?.once) {
+    if (typeof listener !== 'function') {
+      throw new TypeError('The listener must be a function')
+    }
 
-  #attachEventListener(eventName, listener, options, addListenerMethod) {
-    if (this.ws) {
-      if (options?.once) {
-        this.ws.addEventListener(eventName, () => {
-          let index = this.#listenersWebSocket[eventName].findIndex((elem) => elem.listener === listener && elem.options?.once)
-          if (index > -1) this.#listenersWebSocket[eventName].splice(index, 1)
-        }, { once: true })
+    const registrations = this.#listenersWebSocket.get(eventName) ?? new Set()
+    const eventTarget = method === 'addEventListener'
+    const capture = eventTarget && getCapture(options)
+    if (eventTarget) {
+      for (const registration of registrations) {
+        if (registration.method === method && registration.listener === listener &&
+            registration.capture === capture && !registration.options?.signal?.aborted) {
+          return this
+        }
       }
 
-      this.ws[addListenerMethod](eventName, listener, options)
-    }
-  }
-
-  /*
-    Deregister listener from listeners array
-   */
-  #deregisterEventListener(eventName, listener) {
-    if (!Array.isArray(this.#listenersWebSocket[eventName])) {
-      return
+      options = { capture, once, passive: options?.passive, signal: options?.signal }
     }
 
-    const index = this.#listenersWebSocket[eventName].findIndex((elem) => elem.listener === listener)
-    if (index > -1) {
-      this.#listenersWebSocket[eventName].splice(index, 1)
-    }
-  }
-
-  /*
-    Remove listener from listeners array
-   */
-  #detachEventListener(eventName, listener) {
-    if (this.ws) {
-      this.ws.removeEventListener(eventName, listener)
-      if (typeof this.ws.off === 'function') {
-        this.ws.off(eventName, listener)
+    const owner = this
+    // Keep distinct callbacks for the two capture values on sockets that ignore capture.
+    const socketCallback = eventTarget || once ? emitterCallback : listener
+    const registration = { listener, options, method, capture, emitterCallback, socketCallback }
+    function emitterCallback(...args) {
+      // Consume this registration before invoking it, including on a reentrant emit.
+      if (!once || owner.#removeEventListenerRegistration(eventName, registration)) {
+        listener.apply(this, args)
       }
+    }
+
+    this.#attachEventListener(eventName, registration)
+    this.#listenersWebSocket.set(eventName, registrations)
+    registrations.add(registration)
+    super.on(eventName, emitterCallback)
+    return this
+  }
+
+  #removeEventListenerRegistration(eventName, registration) {
+    const registrations = this.#listenersWebSocket.get(eventName)
+    if (!registrations?.delete(registration)) return false
+
+    if (registrations.size === 0) this.#listenersWebSocket.delete(eventName)
+    super.off(eventName, registration.emitterCallback)
+    this.#detachEventListener(eventName, registration)
+    return true
+  }
+
+  #attachEventListener(eventName, { socketCallback, options, method }) {
+    this.ws?.[method](eventName, socketCallback, options)
+  }
+
+  #detachEventListener(eventName, { socketCallback, capture, method }) {
+    const socket = this.ws
+    if (!socket) return
+
+    if (method === 'addEventListener') {
+      socket.removeEventListener(eventName, socketCallback, { capture })
+    } else {
+      const off = socket.off ?? socket.removeListener
+      off?.call(socket, eventName, socketCallback)
     }
   }
 
@@ -495,10 +526,10 @@ export class ForeverWebSocket extends EventEmitter {
   /*
     Attach registered event listeners to the new underlying WebSocket object
    */
-  #reattachEventListeners(){
-    for (const [eventName, listeners] of Object.entries(this.#listenersWebSocket)) {
-      for (const { listener, options, addListenerMethod } of listeners) {
-        this.#attachEventListener(eventName, listener, options, addListenerMethod)
+  #reattachEventListeners() {
+    for (const [eventName, registrations] of this.#listenersWebSocket) {
+      for (const registration of registrations) {
+        this.#attachEventListener(eventName, registration)
       }
     }
   }
@@ -515,19 +546,14 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #cleanupWebSocket() {
-    try {
-      // Iterate over all event names and their listeners
-      Object.keys(this.#listenersWebSocket).forEach(eventName => {
-        this.#listenersWebSocket[eventName].forEach(({ listener }) => {
-          try {
-            this.#detachEventListener(eventName, listener)
-          } catch (innerError) {
-            // Silently handle any errors encountered while detaching listeners
-          }
-        })
-      })
-    } catch (error) {
-      // Silently handle any errors that might occur during the detachment process
+    for (const [eventName, registrations] of this.#listenersWebSocket) {
+      for (const registration of registrations) {
+        try {
+          this.#detachEventListener(eventName, registration)
+        } catch {
+          // Continue cleaning up the old socket if a listener cannot be detached.
+        }
+      }
     }
 
     try {

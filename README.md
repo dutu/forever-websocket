@@ -135,8 +135,13 @@ Passing `null` disables a feature: it stops and removes the corresponding manage
 ### Methods: `addListener(eventName, listener)` / `removeListener(eventName, listener)`
 Aliases of [`on()`](https://nodejs.org/api/events.html#emitteroneventname-listener) and [`off()`](https://nodejs.org/api/events.html#emitteroffeventname-listener) which also register the listener on the underlying WebSocket, so that it is attached again when the WebSocket is renewed at reconnect.
 
-`on()`, `once()`, `addEventListener()`, `off()` and `removeEventListener()` behave the same way.
+Listeners registered with `on()` or `addEventListener()` are also carried across reconnects. A listener registered with `once()` or `addEventListener()` with `{ once: true }` stays registered until its first invocation, even if the socket reconnects first. Use `off()` to remove an individual listener.
 
+`removeEventListener(eventName, listener, options)` matches an `addEventListener()` registration by event name, callback, and capture value. Pass a boolean or an options object with a `capture` property. Capture defaults to `false`.
+
+### Method: `removeAllListeners([eventName])`
+
+Removes listeners registered through the client for the given event from the current socket and future connections. Omit `eventName` to remove listeners for every event. The client's internal WebSocket handlers continue to run.
 
 <br>
 

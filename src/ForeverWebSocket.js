@@ -20,8 +20,6 @@ const eventHandlerNames = ['onopen', 'onmessage', 'onerror', 'onclose']
  * WebSocket client https://github.com/websockets/ws
  */
 export class ForeverWebSocket extends EventEmitter {
-  // Names of properties which are not cloned from underlying WebSocket
-  #ownEventNames = ['connecting', 'delay', 'timeout', 'newListener', 'removeListener', 'reconnected']
 // Property names for `options`
   #optionsExtendedPropertyNames = ['automaticOpen', 'reconnect', 'timeout', 'ping', 'createWebSocket', 'connectTimeout']
   // stores constructor parameter - the URL to which to connect
@@ -452,9 +450,8 @@ export class ForeverWebSocket extends EventEmitter {
     }
 
     const owner = this
-    // Keep distinct callbacks for the two capture values on sockets that ignore capture.
-    const socketCallback = eventTarget || once ? emitterCallback : listener
-    const registration = { listener, options, method, capture, emitterCallback, socketCallback }
+    const onCallback = once ? emitterCallback : listener
+    const registration = { listener, options, method, capture, emitterCallback, onCallback }
     function emitterCallback(...args) {
       if (eventTarget && options.signal?.aborted) return
 
@@ -485,24 +482,25 @@ export class ForeverWebSocket extends EventEmitter {
     return true
   }
 
-  #attachEventListener(eventName, { socketCallback, options, method }) {
+  #attachEventListener(eventName, { emitterCallback, onCallback, options, method }) {
     const socket = this.ws
     if (method === 'on' && typeof socket?.on === 'function') {
-      socket.on(eventName, socketCallback, options)
+      socket.on(eventName, onCallback, options)
     } else if (typeof eventName !== 'symbol') {
-      socket?.addEventListener(eventName, socketCallback, method === 'addEventListener' ? options : undefined)
+      // Use a distinct callback per registration because EventTarget deduplicates callbacks.
+      socket?.addEventListener(eventName, emitterCallback, method === 'addEventListener' ? options : undefined)
     }
   }
 
-  #detachEventListener(eventName, { socketCallback, capture, method }) {
+  #detachEventListener(eventName, { emitterCallback, onCallback, capture, method }) {
     const socket = this.ws
     if (!socket) return
 
     if (method === 'on' && typeof socket.on === 'function') {
       const off = socket.off ?? socket.removeListener
-      off?.call(socket, eventName, socketCallback)
+      off?.call(socket, eventName, onCallback)
     } else if (typeof eventName !== 'symbol') {
-      socket.removeEventListener(eventName, socketCallback, { capture })
+      socket.removeEventListener(eventName, emitterCallback, { capture })
     }
   }
 
@@ -545,12 +543,12 @@ export class ForeverWebSocket extends EventEmitter {
       // handled so 'close' can drive reconnection even without a user listener.
       socket.on('error', () => {})
 
-      socket.on('pong', (data) => {
+      socket.on('pong', () => {
         if (this.ws !== socket) return
         this.#timeoutManager?.reset()
       })
 
-      socket.on('ping', (data) => {
+      socket.on('ping', () => {
         if (this.ws !== socket) return
         this.#timeoutManager?.reset()
       })

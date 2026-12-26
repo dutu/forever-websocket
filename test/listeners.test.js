@@ -29,7 +29,7 @@ function createReconnectingInstance() {
   return { ws, sockets }
 }
 
-async function createRealConnection(t) {
+async function createRealConnection(t, WebSocketClient) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   let ws
   t.after(() => {
@@ -39,9 +39,11 @@ async function createRealConnection(t) {
   })
   await once(server, 'listening')
 
-  ws = new ForeverWebSocket(`ws://127.0.0.1:${server.address().port}`, {
+  const url = `ws://127.0.0.1:${server.address().port}`
+  ws = new ForeverWebSocket(url, {
     automaticOpen: false,
     reconnect: { initialDelay: 5, maxDelay: 5, randomizeDelay: false },
+    createWebSocket: WebSocketClient && (() => new WebSocketClient(url)),
   })
   async function connect(start) {
     const connection = once(server, 'connection')
@@ -143,21 +145,38 @@ test('removeEventListener detaches the capturing registration on an EventTarget 
   assert.equal(messages, 1)
 })
 
-test('off removes one registration when the same callback was added twice', { timeout: 5000 }, async (t) => {
-  const { ws, peer, reconnect } = await createRealConnection(t)
-  const messages = []
-  const listener = (data) => messages.push(data.toString())
-  ws.on('message', listener)
-  ws.on('message', listener)
+for (const [socketType, WebSocketClient] of [['ws', undefined], ['EventTarget', WebSocket]]) {
+  test(`off removes one duplicate registration (${socketType})`, { timeout: 5000 }, async (t) => {
+    const { ws, peer, reconnect } = await createRealConnection(t, WebSocketClient)
+    const messages = []
+    const listener = function (message) {
+      assert.equal(this, typeof message === 'string' ? ws : ws.ws)
+      messages.push(message instanceof MessageEvent ? message.data : message.toString())
+    }
+    ws.on('message', listener)
+    ws.on('message', listener)
+    await sendMessage(ws, peer, 'both registrations')
 
-  ws.off('message', listener)
-  assert.deepEqual(ws.listeners('message'), [listener])
-  ws.emit('message', 'wrapper')
-  await sendMessage(ws, peer, 'current socket')
-  await sendMessage(ws, await reconnect(), 'replacement socket')
+    ws.off('message', listener)
+    assert.deepEqual(ws.listeners('message'), [listener])
+    ws.emit('message', 'wrapper')
+    await sendMessage(ws, peer, 'current socket')
 
-  assert.deepEqual(messages, ['wrapper', 'current socket', 'replacement socket'])
-})
+    const replacement = await reconnect()
+    await sendMessage(ws, replacement, 'replacement socket')
+    ws.off('message', listener)
+    await sendMessage(ws, replacement, 'after removal')
+
+    assert.deepEqual(messages, [
+      'both registrations',
+      'both registrations',
+      'wrapper',
+      'current socket',
+      'replacement socket',
+    ])
+    assert.deepEqual(ws.listeners('message'), [])
+  })
+}
 
 test('removeAllListeners clears scoped and unscoped registrations across real connections', { timeout: 5000 }, async (t) => {
   const { ws, peer, reconnect } = await createRealConnection(t)

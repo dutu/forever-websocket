@@ -190,6 +190,59 @@ test('a one-shot listener is removed before a reentrant emit', async () => {
   assert.deepEqual(messages, ['first'])
 })
 
+test('all close listeners run when the first one calls connect()', async () => {
+  const { ws, socket } = createInstance()
+  const calls = []
+  let replacement
+  ws.on('close', (code) => {
+    calls.push(['first', code])
+    replacement = ws.connect()
+  })
+  ws.on('close', (code) => calls.push(['second', code]))
+
+  await ws.connect()
+  const original = socket()
+  original.simulateOpen()
+  original.simulateClose(1000)
+  await replacement
+
+  assert.deepEqual(calls, [['first', 1000], ['second', 1000]])
+  assert.notEqual(ws.ws, original)
+  assert.equal(ws.ws, socket())
+})
+
+test('message dispatch finishes after socket replacement and consumes one-shot listeners', async () => {
+  const { ws, socket } = createInstance()
+  const calls = []
+  let replacement
+  ws.once('message', (message) => {
+    calls.push(['replace', message])
+    ws.terminate()
+    replacement = ws.connect()
+  })
+  const recordMessage = (message) => calls.push(['on', message])
+  ws.on('message', recordMessage)
+  ws.once('message', (message) => calls.push(['once', message]))
+
+  await ws.connect()
+  const original = socket()
+  original.simulateOpen()
+  original.simulateMessage('original')
+  await replacement
+
+  original.simulateMessage('stale')
+  socket().simulateOpen()
+  socket().simulateMessage('replacement')
+
+  assert.deepEqual(calls, [
+    ['replace', 'original'],
+    ['on', 'original'],
+    ['once', 'original'],
+    ['on', 'replacement'],
+  ])
+  assert.deepEqual(ws.listeners('message'), [recordMessage])
+})
+
 test('addListener registers the listener on the underlying WebSocket', async () => {
   const { ws, socket } = createInstance()
   let fired = 0

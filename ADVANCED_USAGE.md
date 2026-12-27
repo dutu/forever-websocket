@@ -140,6 +140,8 @@ ws.addEventListener('message', (event) => {
 
 Listeners persist across replacement sockets. A one-shot listener registered with `once()` or `{ once: true }` is removed before its first invocation. `on()` adds a new registration on every call, and `off(eventName, listener)` removes one matching registration. `addEventListener()` keeps one registration per event and callback. Remove that registration with `removeEventListener(eventName, listener)`.
 
+Replacing the socket inside a listener lets the current event finish dispatching on the original socket. Cleanup detaches the listeners so subsequent events from that socket are no longer delivered.
+
 `listeners(eventName)` returns the registered callback functions. `removeAllListeners([eventName])` removes application registrations for an event or for all events when the name is omitted. Internal lifecycle handlers stay active. Assign `null` to event handler properties to clear them.
 
 ## Errors and application recovery

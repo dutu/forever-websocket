@@ -103,6 +103,38 @@ test('reconnects after a real server restarts and resumes traffic', { timeout: 5
   await assertTextEcho(client, replacementPeer, 'after restart')
 })
 
+test('both real close listeners run when the first one reconnects', { timeout: 5000 }, async (t) => {
+  const server = await openServer()
+  const client = new ForeverWebSocket(websocketUrl(server), { automaticOpen: false, reconnect: null })
+  t.after(async () => {
+    client.terminate()
+    await closeServer(server)
+  })
+
+  const connection = eventOnce(server, 'connection')
+  const open = eventOnce(client, 'open')
+  await client.connect()
+  const [[peer]] = await Promise.all([connection, open])
+  const original = client.ws
+
+  const calls = []
+  client.once('close', (code) => {
+    calls.push(['first', code])
+    client.connect()
+  })
+  client.once('close', function (code) {
+    calls.push(['second', code, this === original])
+  })
+
+  const replacementOpen = eventOnce(client, 'open')
+  peer.close(1000)
+  await replacementOpen
+
+  assert.notEqual(client.ws, original)
+  assert.deepEqual(calls, [['first', 1000], ['second', 1000, true]])
+  assert.equal(client.listenerCount('close'), 0)
+})
+
 test('negotiates a WebSocket subprotocol during the real handshake', { timeout: 5000 }, async (t) => {
   let requestedProtocols
   const server = await openServer({

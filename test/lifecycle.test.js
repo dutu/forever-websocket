@@ -352,33 +352,44 @@ test('manual connect cancels a pending retry without emitting reconnected', asyn
   assert.deepEqual(reconnected, [])
 })
 
-test('a superseded socket closing late does not schedule an extra reconnect', async () => {
-  let createdCount = 0
+test('an obsolete close handler cannot release the replacement or schedule another retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
   const sockets = []
   const ws = new ForeverWebSocket('ws://x', {
     automaticOpen: false,
-    reconnect: { initialDelay: 30, maxDelay: 30 },
+    reconnect: { initialDelay: 5, randomizeDelay: false },
     createWebSocket: () => {
-      createdCount += 1
-      const socket = new FakeSocket(`socket${createdCount}`)
+      const socket = new FakeSocket()
       sockets.push(socket)
       return socket
     },
   })
+  t.after(() => ws.close())
+  const delays = []
+  const retries = []
+  ws.on('delay', (retry) => delays.push(retry))
+  ws.on('connecting', (retry) => retries.push(retry))
 
   await ws.connect()
-  sockets[0].simulateOpen()
+  const [original] = sockets
+  original.simulateOpen()
 
-  // Replace the pending/closed socket by forcing a new connection
-  sockets[0].readyState = FakeSocket.CLOSED
-  await ws.connect()
-  assert.equal(createdCount, 2)
+  // Replace the socket before its internal close listener runs in this dispatch.
+  let replacement
+  original.prependOnceListener('close', () => { replacement = ws.connect() })
+  original.simulateClose()
+  await replacement
+  assertNoSocketListeners(original)
 
-  // The old socket emits its `close` late; it must be ignored
-  sockets[0].simulateClose()
-  await delay(60)
+  original.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
 
-  assert.equal(createdCount, 2, 'the late close of the superseded socket must not trigger a retry')
+  assert.equal(sockets.length, 2)
+  assert.equal(ws.ws, sockets[1])
+  assert.deepEqual(delays, [])
+  assert.deepEqual(retries, [])
 })
 
 for (const method of ['close', 'terminate']) {

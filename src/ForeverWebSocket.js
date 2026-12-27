@@ -398,7 +398,6 @@ export class ForeverWebSocket extends EventEmitter {
     // is consumed by whichever emits first, while keeping the emitter as `this`.
     const client = this
     function callback(...args) {
-      if (this !== client && this !== client.ws) return
       if (once) {
         if (!client.rawListeners(eventName).includes(callback)) return
         client.#removeListener(eventName, callback)

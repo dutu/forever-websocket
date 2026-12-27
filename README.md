@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml)
 
-A lightweight, reconnecting WebSocket client for Node.js, with configurable backoff, heartbeats, connection timeouts and inactivity detection.
+A lightweight WebSocket client for Node.js with automatic reconnection, configurable backoff, heartbeats and timeouts..
 
 ## Contents
 

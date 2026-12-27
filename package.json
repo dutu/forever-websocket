@@ -1,7 +1,7 @@
 {
   "name": "forever-websocket",
   "version": "2.0.0",
-  "description": "A lightweight, reconnecting WebSocket client for Node.js, with configurable backoff, heartbeats, connection timeouts and inactivity detection.",
+  "description": "A lightweight WebSocket client for Node.js with automatic reconnection, configurable backoff, heartbeats and timeouts.",
   "type": "module",
   "exports": {
     ".": "./src/ForeverWebSocket.js",

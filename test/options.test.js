@@ -86,6 +86,40 @@ test('updateOptions({ reconnect }) enables reconnection on an instance construct
   assert.ok(createdCount > 1, 'reconnection must have been enabled')
 })
 
+test('enabling reconnection on an open socket preserves its original connection timestamp', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+
+  const initial = new FakeSocket('initial')
+  const replacement = new FakeSocket('replacement')
+  const sockets = [initial, replacement]
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: null,
+    createWebSocket: () => sockets.shift(),
+  })
+  t.after(() => ws.close())
+  const connecting = []
+  const reconnected = []
+  ws.on('connecting', (...args) => connecting.push(args))
+  ws.on('reconnected', (...args) => reconnected.push(args))
+
+  await ws.connect()
+  initial.simulateOpen()
+
+  now = 2000
+  ws.updateOptions({ reconnect: { initialDelay: 5, randomizeDelay: false } })
+  initial.simulateClose()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+
+  now = 3000
+  replacement.simulateOpen()
+  assert.deepEqual(connecting, [[1, 1000]])
+  assert.deepEqual(reconnected, [[1, 1000]])
+})
+
 test('updating reconnect options during backoff keeps the pending retry and updates subsequent delays', async (t) => {
   const sockets = []
   const ws = new ForeverWebSocket('ws://x', {

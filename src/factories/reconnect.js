@@ -21,8 +21,8 @@
  *   factor: 2
  * }, startConnectCallback, startDelayCallback);
  *
- * function startConnectCallback(retryNumber, lastConnectionTimestamp) {
- *   console.log(`Attempting to connect. Retry #: ${retryNumber}, Last connected at: ${lastConnectionTimestamp}`);
+ * function startConnectCallback(retryNumber) {
+ *   console.log(`Attempting to connect. Retry #: ${retryNumber}`);
  * }
  *
  * function startDelayCallback(retryNumber, delay) {
@@ -35,7 +35,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   let _maxDelay = maxDelay
   let _randomizeDelay = randomizeDelay
   let _factor = factor
-  let lastConnectedMts
   let isStopped = false
   let retryNumber = 0
   let delay = 0
@@ -71,17 +70,9 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     timeoutId = setTimeout(() => {
       timeoutId = null
       retryNumber += 1
-      callbackStartConnect(retryNumber, lastConnectedMts)
+      callbackStartConnect(retryNumber)
     }, randomizedDelay)
     callbackStartDelay(retryNumber + 1, randomizedDelay)
-  }
-
-  /**
-   * Records the current time as the most recent successful connection.
-   * @public
-   */
-  function markConnected() {
-    lastConnectedMts = Date.now()
   }
 
   /**
@@ -95,7 +86,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     retryNumber = 0
     delay = 0
     nextDelay = _initialDelay
-    lastConnectedMts = undefined
   }
 
   /**
@@ -106,15 +96,6 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
     isStopped = true
     clearTimeout(timeoutId)
     timeoutId = null
-  }
-
-  /**
-   * Returns the timestamp of the last successful connection attempt.
-   * @public
-   * @returns {number|undefined} The last connected timestamp or undefined if never connected.
-   */
-  function getLastConnectedMts() {
-    return lastConnectedMts
   }
 
   /**
@@ -152,11 +133,9 @@ export function createReconnectFactory({ strategy = 'fibonacci', initialDelay = 
   // Return the public interface
   return Object.freeze({
     scheduleNextConnect,
-    markConnected,
     reset,
     stop,
     update,
-    lastConnectedMts: getLastConnectedMts,
     isStopped: getIsStopped,
     retryNumber: getRetryNumber,
   })

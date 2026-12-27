@@ -27,6 +27,7 @@ export class ForeverWebSocket extends EventEmitter {
   }
   #optionsWebSocket
   #reconnectManager
+  #lastConnectedMts
   #timeoutManager
   #pingManager
   #connectTimeoutManager
@@ -211,6 +212,7 @@ export class ForeverWebSocket extends EventEmitter {
 
     if (!preserveReconnectState) {
       this.#reconnectManager?.reset()
+      this.#lastConnectedMts = undefined
     }
 
     this.#stopConnectionManagers()
@@ -617,9 +619,9 @@ export class ForeverWebSocket extends EventEmitter {
 
     const reconnectManager = createReconnectFactory(
       reconnectOptions,
-      (retryNumber, lastConnectionTimestamp) => {
+      (retryNumber) => {
         try {
-          this.emit('connecting', retryNumber, lastConnectionTimestamp)
+          this.emit('connecting', retryNumber, this.#lastConnectedMts)
         } finally {
           // A listener can stop this manager while the event is being emitted.
           if (!reconnectManager.isStopped()) {
@@ -825,15 +827,15 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #handleSocketOpen() {
+    const lastConnectedMts = this.#lastConnectedMts
+    this.#lastConnectedMts = Date.now()
     this.#connectTimeoutManager?.stop()
     this.#pingManager?.start()
     this.#timeoutManager?.start()
 
     if (this.#reconnectManager) {
       const retryNumber = this.#reconnectManager.retryNumber()
-      const lastConnectedMts = this.#reconnectManager.lastConnectedMts()
       this.#reconnectManager.reset()
-      this.#reconnectManager.markConnected()
       if (retryNumber > 0) {
         this.emit('reconnected', retryNumber, lastConnectedMts)
       }

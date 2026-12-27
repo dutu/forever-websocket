@@ -253,7 +253,7 @@ Handle the following client events using `on()` or `once()`.
 | `timeout` | `lastRefreshMts` | When the inactivity timeout expires |
 | `connectTimeout` | None | When the connection establishment deadline expires |
 
-Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last successful connection before the outage, or `undefined` if there was none. `lastRefreshMts` is the timestamp when the inactivity timer was last reset. Both timestamps are Unix milliseconds.
+Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last successful connection before the outage, or `undefined` if there was none. It includes connections that opened before reconnection was enabled. `lastRefreshMts` is the timestamp when the inactivity timer was last reset. Both timestamps are Unix milliseconds.
 
 ## Node.js transport
 

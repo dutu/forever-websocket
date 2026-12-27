@@ -10,7 +10,7 @@ test('replicated accessors return defaults while there is no socket', () => {
   assert.equal(ws.protocol, '')
   assert.equal(ws.bufferedAmount, 0)
   assert.equal(ws.extensions, '')
-  assert.equal(ws.binaryType, 'blob')
+  assert.equal(ws.binaryType, 'nodebuffer')
   assert.equal(ws.readyState, undefined)
 })
 

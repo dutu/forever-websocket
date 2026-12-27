@@ -578,7 +578,7 @@ export class ForeverWebSocket extends EventEmitter {
       this[name] = (...args) => this.ws[name](...args)
     }
     for (const name of ['binaryType', ...eventHandlerNames]) {
-      const defaultValue = name === 'binaryType' ? 'blob' : null
+      const defaultValue = name === 'binaryType' ? 'nodebuffer' : null
       Object.defineProperty(this, name, {
         get: () => this.ws ? this.ws[name] : (this.#propertyValues[name] ?? defaultValue),
         set: (value) => {

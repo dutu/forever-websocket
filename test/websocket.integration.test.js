@@ -368,6 +368,28 @@ test('createWebSocket supplies connection-specific URLs and headers across recon
   await assertTextEcho(client, secondPeer, 'second session')
 })
 
+test('default binaryType matches the Node transport throughout the connection lifecycle', { timeout: 5000 }, async (t) => {
+  const server = await openServer()
+  const client = new ForeverWebSocket(websocketUrl(server), { automaticOpen: false, reconnect: null })
+  t.after(async () => {
+    client.terminate()
+    await closeServer(server)
+  })
+
+  const beforeConnect = client.binaryType
+  const open = eventOnce(client, 'open')
+  await client.connect()
+  await open
+  const whileConnected = client.binaryType
+  assert.equal(client.ws.binaryType, 'nodebuffer')
+
+  const closed = eventOnce(client, 'close')
+  client.close()
+  await closed
+  assert.equal(client.ws, null)
+  assert.deepEqual([beforeConnect, whileConnected, client.binaryType], ['nodebuffer', 'nodebuffer', 'nodebuffer'])
+})
+
 test('binary sends and live settings work across real connections', { timeout: 5000 }, async (t) => {
   const server = await openServer()
   const connection = eventOnce(server, 'connection')

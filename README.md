@@ -259,6 +259,8 @@ Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last succ
 
 The client uses [`ws`](https://github.com/websockets/ws/blob/master/doc/ws.md) directly. It exposes `ping()`, `pong()`, `pause()`, `resume()`, `binaryType`, `bufferedAmount`, `extensions`, `isPaused`, `protocol`, `readyState`, `url`, the ready-state constants and the four WebSocket event handler properties. The active transport is accessible through `ws.ws`.
 
+`binaryType` defaults to `'nodebuffer'` with the built-in transport and reports that same default when no socket is attached, unless you assign a different value.
+
 A custom factory can return a `ws` instance or a compatible Node.js transport. See [the transport requirements](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#custom-websocket-factories).
 
 ## Migrating to v2

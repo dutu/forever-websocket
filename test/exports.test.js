@@ -17,7 +17,7 @@ test('import and require expose the same public API and class', () => {
 
   assert(ws instanceof esm.ForeverWebSocket)
   assert.equal(ws.url, 'ws://x')
-  assert.equal(ws.binaryType, 'blob')
+  assert.equal(ws.binaryType, 'nodebuffer')
   assert.doesNotThrow(() => ws.updateOptions({ timeout: 100 }))
   assert.doesNotThrow(() => ws.updateOptions({ timeout: null }))
 })

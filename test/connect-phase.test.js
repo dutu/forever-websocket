@@ -66,28 +66,15 @@ test('connectTimeout aborts a stuck connection and reconnects', async (t) => {
 test('connectTimeout detaches a timed-out socket before its replacement opens', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
 
-  class DelayedCloseSocket extends EventTarget {
-    onclose = null
-
-    constructor(readyState) {
-      super()
-      this.readyState = readyState
-    }
-
-    close() {
+  class DelayedCloseSocket extends FakeSocket {
+    terminate() {
       if (this.readyState !== FakeSocket.CLOSED) this.readyState = FakeSocket.CLOSING
-    }
-
-    finishClose() {
-      this.readyState = FakeSocket.CLOSED
-      const event = new Event('close')
-      this.dispatchEvent(event)
-      this.onclose?.(event)
     }
   }
 
-  const original = new DelayedCloseSocket(FakeSocket.CONNECTING)
-  const replacement = new DelayedCloseSocket(FakeSocket.OPEN)
+  const original = new DelayedCloseSocket()
+  const replacement = new DelayedCloseSocket()
+  replacement.readyState = FakeSocket.OPEN
   let attempts = 0
   const ws = new ForeverWebSocket('ws://x', {
     automaticOpen: false,
@@ -111,7 +98,7 @@ test('connectTimeout detaches a timed-out socket before its replacement opens', 
   assert.equal(ws.ws, replacement)
   assert.deepEqual(events, ['connectTimeout', 'reconnected'])
 
-  original.finishClose()
+  original.simulateClose()
   assert.deepEqual(events, ['connectTimeout', 'reconnected'],
     'the timed-out socket must not emit close events after its replacement is active')
 })

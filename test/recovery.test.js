@@ -36,6 +36,8 @@ test('rejected handshakes close and retry without an error listener', { timeout:
   })
   const closeCodes = []
   const retries = []
+  ws.on('error', () => assert.fail('the removed error listener was called'))
+  ws.removeAllListeners('error')
   ws.on('close', (code) => closeCodes.push(code))
   ws.on('connecting', (retryNumber) => retries.push(retryNumber))
 
@@ -71,24 +73,15 @@ test('inactivity reconnects when the peer does not answer a close handshake', { 
 test('timeout signals disconnect when a retry replaces a socket still closing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
 
-  class DelayedCloseSocket extends EventTarget {
-    readyState = FakeSocket.OPEN
-    onclose = null
-
-    close() {
-      if (this.readyState === FakeSocket.OPEN) this.readyState = FakeSocket.CLOSING
-    }
-
-    finishClose() {
-      this.readyState = FakeSocket.CLOSED
-      const event = new Event('close')
-      this.dispatchEvent(event)
-      this.onclose?.(event)
+  class DelayedCloseSocket extends FakeSocket {
+    terminate() {
+      if (this.readyState !== FakeSocket.CLOSED) this.readyState = FakeSocket.CLOSING
     }
   }
 
   const original = new DelayedCloseSocket()
   const replacement = new DelayedCloseSocket()
+  original.readyState = replacement.readyState = FakeSocket.OPEN
   let attempts = 0
   const ws = new ForeverWebSocket('ws://x', {
     automaticOpen: false,
@@ -114,11 +107,11 @@ test('timeout signals disconnect when a retry replaces a socket still closing', 
   await Promise.resolve()
   assert.equal(ws.ws, replacement)
 
-  original.finishClose()
+  original.simulateClose()
   assert.deepEqual(events, ['timeout', 'reconnected'])
   assert.deepEqual(retries, [1])
 
-  replacement.finishClose()
+  replacement.simulateClose()
   assert.deepEqual(events, ['timeout', 'reconnected', 'close', 'onclose'])
 })
 
@@ -172,6 +165,36 @@ test('a throwing `error` listener does not cancel recovery', async () => {
 
   await delay(60)
   assert.ok(attempts > 1, 'a reconnect must have been scheduled')
+})
+
+test('a throwing transport error listener does not strand a closing socket', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  const original = new FakeSocket()
+  const replacement = new FakeSocket()
+  let attempts = 0
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+    createWebSocket: () => ++attempts === 1 ? original : replacement,
+  })
+  t.after(() => ws.terminate())
+  ws.once('error', () => { throw new Error('application error') })
+
+  await ws.connect()
+  original.readyState = FakeSocket.CLOSING
+  assert.throws(() => {
+    original.emit('error', new Error('handshake failed'))
+    original.simulateClose()
+  }, /application error/)
+
+  await Promise.resolve()
+  t.mock.timers.tick(5)
+  await Promise.resolve()
+
+  assert.equal(ws.ws, replacement)
+  assert.deepEqual(original.eventNames(), [])
+  assert.deepEqual(ws.listeners('error'), [])
 })
 
 test('randomized reconnect delays stay below maxDelay when jitter would exceed the cap', (t) => {

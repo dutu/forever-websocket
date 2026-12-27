@@ -5,11 +5,7 @@ import { ForeverWebSocket } from 'forever-websocket'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
 function assertNoSocketListeners(socket) {
-  for (const listeners of [socket._listeners, socket._onListeners]) {
-    for (const registrations of Object.values(listeners)) {
-      assert.equal(registrations.length, 0)
-    }
-  }
+  assert.deepEqual(socket.eventNames(), [])
 }
 
 test('connect() called again while CONNECTING keeps the pending socket', async () => {

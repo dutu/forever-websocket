@@ -335,3 +335,59 @@ test('createWebSocket supplies connection-specific URLs and headers across recon
   ])
   await assertTextEcho(client, secondPeer, 'second session')
 })
+
+test('binary sends and live settings work across real connections', { timeout: 5000 }, async (t) => {
+  const server = await openServer()
+  const connection = eventOnce(server, 'connection')
+  const client = new ForeverWebSocket(websocketUrl(server), {
+    reconnect: { initialDelay: 5, randomizeDelay: false },
+  })
+  t.after(() => {
+    client.terminate()
+    return closeServer(server)
+  })
+  let opens = 0
+  client.onopen = () => opens++
+  const [[peer]] = await Promise.all([connection, eventOnce(client.ws, 'open')])
+  assert.equal(opens, 1)
+
+  client.binaryType = 'arraybuffer'
+  const bytes = new Uint8Array([10, 20, 30])
+  for (const data of [bytes.buffer, bytes, new DataView(bytes.buffer, 1, 2), new Blob([bytes]), Buffer.from(bytes)]) {
+    const message = eventOnce(peer, 'message')
+    client.send(data)
+    const [received, binary] = await message
+    assert.equal(binary, true)
+    assert.deepEqual(received, Buffer.from(data instanceof DataView ? bytes.subarray(1) : bytes))
+  }
+
+  const text = eventOnce(peer, 'message')
+  client.send({ ok: true })
+  const [json, binary] = await text
+  assert.equal(binary, false)
+  assert.equal(json.toString(), '{"ok":true}')
+
+  const messages = []
+  client.onmessage = (event) => messages.push([...new Uint8Array(event.data)])
+  const initialMessage = eventOnce(client.ws, 'message')
+  peer.send(bytes)
+  await initialMessage
+
+  const replacementConnection = eventOnce(server, 'connection')
+  const replacementOpen = eventOnce(client, 'open')
+  client.refresh()
+  const [[replacement]] = await Promise.all([replacementConnection, replacementOpen])
+  assert.equal(opens, 2)
+  assert.equal(client.binaryType, 'arraybuffer')
+
+  const replacementMessage = eventOnce(client.ws, 'message')
+  replacement.send(bytes)
+  await replacementMessage
+  assert.deepEqual(messages, [[10, 20, 30], [10, 20, 30]])
+
+  client.onmessage = null
+  const finalMessage = eventOnce(client.ws, 'message')
+  replacement.send(bytes)
+  await finalMessage
+  assert.equal(messages.length, 2)
+})

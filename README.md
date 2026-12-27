@@ -2,246 +2,227 @@
 
 [![CI](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml)
 
-WebSocket client, reconnecting and isomorphic. A simple implementation.
+A lightweight, reconnecting WebSocket client for Node.js, with configurable backoff, heartbeats, connection timeouts and inactivity detection.
 
-## Features
-* Uses the native WebSocket in browsers and `ws` in Node.js.
-  
-  See the [MDN WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) and the [Node.js `ws` API](https://github.com/websockets/ws/blob/master/doc/ws.md) for transport-specific features.
-* Reconnecting, if connection drops 
-* Configurable reconnecting timers 
-* Configurable timeouts and reconnects when no message received
-* Configurable pings to keep connection alive
-* Allows changing URL and parameters between reconnections
+## Contents
 
-## Installation and usage
+* [Installation](#installation)
+* [Quick start](#quick-start)
+* [Configuration](#configuration)
+* [Methods](#methods)
+* [Events](#events)
+* [Node.js transport](#nodejs-transport)
+* [Migrating to v2](#migrating-to-v2)
+* [Advanced usage](#advanced-usage)
+* [Development](#development)
+* [License](#license)
 
-Install with `npm install forever-websocket`.
+## Installation
 
-On Node.js 22.13.0 or later, use the named ESM export:
+Version 2 targets Node.js exclusively and requires Node.js 22.13.0 or later.
+
+```sh
+npm install forever-websocket
+```
+
+The package exports the named `ForeverWebSocket` class as a native ES module:
 
 ```js
 import { ForeverWebSocket } from 'forever-websocket'
 ```
 
-In CommonJS, Node.js loads the same class through its native ESM support:
+CommonJS applications on supported Node.js versions can load the same class:
 
 ```js
 const { ForeverWebSocket } = require('forever-websocket')
 ```
 
-Browser bundlers that honor the `browser` field published by the
-`isomorphic-ws` dependency use the same named import and select the browser's
-native WebSocket as the underlying transport.
-For browser socket events such as `open` and `message`, use
-`addEventListener()`, `on()`, `once()`, or the corresponding `onopen` and
-`onmessage` properties. Event handler assignments take effect on the current
-socket and carry over to future connections. The client's `binaryType` setting
-also carries over.
+## Quick start
 
-### Upgrading to v2
+### Connect and exchange messages
 
-Support for Node.js versions below 22.13.0 has been dropped. The package now
-ships native ESM. The v2 browser entry exports the named `ForeverWebSocket`
-class and has no default export. In v1, the browser entry exported the
-underlying native WebSocket constructor as its default export. Browser
-consumers using that default must switch to the named import:
+Replace `wss://example.com/ws` with the URL of your WebSocket server.
 
 ```js
 import { ForeverWebSocket } from 'forever-websocket'
-```
 
-## Constructor
+const ws = new ForeverWebSocket('wss://example.com/ws', {
+  automaticOpen: false,
+  connectTimeout: 10000
+})
 
-### `new ForeverWebSocket(address[, protocol][, options])`
-Parameters:
+ws.on('open', () => {
+  console.log('Connected')
+  ws.send('hello')
+})
 
-| Name                               | 	Type      | 	Attributes  | 	Default        |	Description|
-|------------------------------------|---------------|--------------|-----------------|-------------|
-| `address`                          | string        |              |                 |  The URL to which to connect|
-| `protocol`                         | string \| string[]      | \<optional\> |                 | The list of subprotocols|
-| `options`                          | object        | \<optional\> |                 | Options[^1]|
-| `options.automaticOpen`            | boolean       | \<optional\> | `true`         | Controls if WebSocket should be created and connected automatically to the server. See also [`connect()`](#method-connect)|
-| `options.reconnect`                | object \| `null`        | \<optional\> | `{}`            | Parameters for reconnecting. Reconnection is enabled with default values when omitted. If `null`, no reconnection will reoccur |
-| `options.reconnect.strategy`       | `'fibonacci'` \| `'exponential'` | \<optional\> | `'fibonacci'`   | Backoff strategy|
-| `options.reconnect.initialDelay`   | number        | \<optional\> | `50`            | Initial delay in milliseconds|
-| `options.reconnect.factor`         | number        | \<optional\> | `1.5`           | Multiplicative factor for `'exponential'` backoff strategy|
-| `options.reconnect.maxDelay`       | number        | \<optional\> | `10000`         | Maximum delay in milliseconds|
-| `options.reconnect.randomizeDelay` | boolean       | \<optional\> | `true`          | Whether to apply up to 20% randomized jitter while keeping the delay within `maxDelay`|
-|  `options.timeout`                 | number        | \<optional\> | no timeout      | Timeout in milliseconds after which the websockets reconnects when no messages are received|
-|  `options.connectTimeout`          | number        | \<optional\> | no connect timeout | Timeout in milliseconds for establishing the connection, including time spent waiting for `createWebSocket`. See the [`connectTimeout` event](#event-connecttimeout). In Node.js, the underlying `ws` `handshakeTimeout` option is also passed through to the WebSocket|
-| `options.ping`                     | object        | \<optional\> | no ping         | Controls how ping are sent to websocket server|
-| `options.ping.interval`            | number        | \<optional\> |                 | Ping interval value in milliseconds|
-| `options.ping.data`                | array \| number \| object \| string \| ArrayBuffer \| buffer | \<optional\> |                 | The data to send in the ping frame|
-| `options.ping.pingFrame`           | boolean       | \<optional\> | `false`         | Specifies whether ping should be sent as a ping frame. `frame` is accepted as an alias|
-| `options.ping.mask`                | boolean       | \<optional\> |  | Specifies whether `data` should be masked or not|
-| `options.createWebSocket`          | function      | \<optional\> |                 | Factory that returns a new WebSocket or a promise for one. It runs whenever a new socket is needed and can supply connection-specific parameters such as a URL or headers|
+ws.on('message', (data, isBinary) => {
+  console.log(isBinary ? data : data.toString())
+})
 
-If the factory returns an already-open socket, the configured pings and inactivity timeout start as soon as the client attaches it. A factory result in `CLOSING` or `CLOSED` is treated as a failed connection attempt and retried if reconnection is enabled.
+ws.on('error', (error) => {
+  console.error('WebSocket error', error)
+})
 
-In Node.js, a scheduled retry or an active `connectTimeout` keeps the process alive. Call `close()` or `terminate()` to cancel the connection attempt and automatic retries.
+ws.on('delay', (retryNumber, delay) => {
+  console.log(`Retry ${retryNumber} in ${delay} ms`)
+})
 
-[^1]: Standard WebSocket options are supported, in addition options described here are implemented
-
-
-## Methods
-
-The client forwards transport methods where available and adds the methods below.
-
-
-### Method: `connect()`
-Starts a WebSocket connection. Call it to start the first connection when
-`automaticOpen` is `false`.
-
-`await connect()` waits for socket setup. The socket can still be `CONNECTING`
-when the promise resolves. If `close()`, `terminate()`, or `connectTimeout`
-cancels the attempt while the factory is pending, the promise resolves with
-`undefined`. Automatic retries after a timeout proceed independently. To send
-as soon as the connection opens, register an `open` listener before calling
-`connect()`.
-
-```js
-const ws = new ForeverWebSocket('wss://example.com', { automaticOpen: false })
-ws.once('open', () => ws.send('hello'))
 await ws.connect()
 ```
 
->The method has no effect while the socket factory is pending or while the WebSocket is connecting or open.
->Use [`refresh()`](#method-refreshcode-reason) to replace an existing socket.
+Connections open automatically by default. Setting `automaticOpen: false` lets you register handlers before starting the first connection. `await ws.connect()` waits for socket setup, **not** for the connection to open. Send messages from an `open` handler or when the socket is open.
 
-Calling `connect()` manually while a retry is waiting cancels that retry and resets the backoff.
-Automatic retries preserve their retry number and scheduled delay.
+If the connection drops, the client creates a new WebSocket automatically. Registered listeners remain active across reconnections. The `open` handler runs whenever the transport emits an `open` event, including after a normal reconnection.
 
-After `close()` or `terminate()`, calling `connect()` starts a new connection
-and re-enables automatic retries if reconnect is configured. A failure during
-that first attempt can trigger a retry.
+### Restore application state after reconnecting
 
-<br>
+WebSocket reconnection does not restore server-side subscriptions or authentication. Send subscription messages again on `open` (after authentication, if required by the server). For example, on a server that accepts JSON subscriptions:
 
-### Method: `send(data)`
-Calls WebSocket `send()`. Strings and binary payloads such as `ArrayBuffer`,
-typed arrays and `Blob` are passed to the transport directly. Other objects
-are serialized as JSON.
+```js
+ws.on('open', () => {
+  ws.send({ action: 'subscribe', channel: 'updates' })
+})
+```
 
+Register this handler before connecting. Adapt the message to your server's protocol. Objects passed to `send()` are serialized to JSON; incoming messages are not automatically parsed. Messages sent while disconnected are not buffered or replayed.
 
-<br>
+### Stop the connection
 
-### Method: `refresh(code, reason)`
-Calls Websocket `close()`. When event `close` is emitted, WebSocket is re-newed if `reconnect` option is active.  
+```js
+ws.close()
+```
 
+This stops automatic reconnection. Call `connect()` to start again. Use `refresh()` instead if you want to close the current socket and reconnect automatically.
 
-<br>
+## Configuration
 
-### Method: `close(code, reason)`
-Calls Websocket `close()`. Reconnection is not attempted.
+### Constructor
 
-Calling `close()` from a `delay` or `connecting` listener cancels that retry.
+`new ForeverWebSocket(address[, protocol][, options])`
 
-If the socket factory is pending, the attempt is cancelled and any socket it later returns is closed.
+* `address` — WebSocket URL.
+* `protocol` — optional subprotocol string or array of strings.
+* `options` — optional configuration object. If no subprotocol is needed, pass it as the second argument.
 
-<br>
+All durations are in milliseconds. Reconnection is enabled by default; timeouts and heartbeats are opt-in.
 
-### Method: `terminate()`
-Calls Websocket `terminate()`. Reconnection is not attempted.
-> Some WebSocket implementations do not support `terminate()`, in such case `close()` is called instead.
+| Option | Description | Default |
+| --- | --- | --- |
+| `automaticOpen` | Start connecting on construction | `true` |
+| `reconnect` | Reconnection options; `null` disables automatic retries | Enabled |
+| `connectTimeout` | Maximum time allowed for socket creation and connection establishment | Disabled |
+| `timeout` | Maximum inactivity period on an open connection | Disabled |
+| `ping` | Periodic heartbeat options; `null` disables heartbeats | Disabled |
+| `createWebSocket` | Custom function returning a new socket or a promise for one | Built-in transport |
 
-If the socket factory is pending, the attempt is cancelled and any socket it later returns is terminated or closed.
+Additional constructor options are passed to the default transport as [`ws` client options](https://github.com/websockets/ws/blob/master/doc/ws.md#new-websocketaddress-protocols-options), including headers and `handshakeTimeout`. A custom factory is responsible for configuring its own socket.
 
-<br>
+### Reconnection
 
-### Method: `updateOptions(options)`
-Selectively updates configuration options at runtime. Options for features which were not configured in the constructor are created on demand, so e.g. `updateOptions({ timeout: 30000 })` enables the timeout, and `updateOptions({ ping: { interval: 1000 } })` enables pings.
+| `reconnect` option | Description | Default |
+| --- | --- | --- |
+| `strategy` | `'fibonacci'` or `'exponential'` backoff | `'fibonacci'` |
+| `initialDelay` | Initial retry delay | `50` |
+| `maxDelay` | Maximum retry delay | `10000` |
+| `factor` | Delay multiplier for exponential backoff | `1.5` |
+| `randomizeDelay` | Apply up to 20% jitter without exceeding `maxDelay` | `true` |
 
-Passing an object as `options.reconnect` preserves any pending retry and its scheduled delay. The new settings apply to subsequent delays.
+The backoff resets after a successful connection. Retries continue until a connection succeeds or reconnection is stopped or disabled. Use `reconnect: null` for a single connection attempt.
 
-Passing `null` disables a feature: it stops and removes the corresponding manager. For `timeout` and `connectTimeout`, a non-positive value has the same effect as `null`.
+### Timeouts and heartbeats
 
-| Name                   | Type          | Description|
-|------------------------|---------------|-------------|
-| `options.reconnect`    | object \| `null` | Reconnection parameters. `null` disables reconnection|
-| `options.timeout`      | number \| `null` | Inactivity timeout. `null` or `0` disables it|
-| `options.connectTimeout` | number \| `null` | Connect timeout. `null` or `0` disables it|
-| `options.ping`         | object \| `null` | Ping parameters. `null` disables pings|
-| `options.createWebSocket` | function   | Custom WebSocket factory used when a new WebSocket is needed|
+`connectTimeout` covers the time spent creating the socket (including an asynchronous factory) and waiting for it to open. `timeout` monitors activity **after** the connection opens. Incoming messages reset the inactivity timer, as do incoming ping and pong frames. Choose an inactivity timeout appropriate for your server; quiet but healthy connections can otherwise be closed.
 
+For example, to send an application-level heartbeat every 20 seconds and recover from inactivity after 60 seconds:
 
-<br>
+```js
+const ws = new ForeverWebSocket('wss://example.com/ws', {
+  connectTimeout: 10000,
+  timeout: 60000,
+  reconnect: { initialDelay: 1000, maxDelay: 30000 },
+  ping: { interval: 20000, data: { type: 'ping' } }
+})
+```
 
-### Methods: `addListener(eventName, listener)` / `removeListener(eventName, listener)`
-Aliases of [`on()`](https://nodejs.org/api/events.html#emitteroneventname-listener) and [`off()`](https://nodejs.org/api/events.html#emitteroffeventname-listener) which also register the listener on the underlying WebSocket, so that it is attached again when the WebSocket is renewed at reconnect.
+Use a heartbeat payload recognized by your server. Heartbeats only run while the socket is open; sending a ping does not itself reset the inactivity timer.
 
-Listeners registered with `on()` or `addEventListener()` are also carried across reconnects. A listener registered with `once()` or `addEventListener()` with `{ once: true }` stays registered until its first invocation, even if the socket reconnects first.
+| `ping` option | Description | Default |
+| --- | --- | --- |
+| `interval` | Time between heartbeats; specify when enabling ping | None |
+| `data` | Payload to send | None |
+| `pingFrame` | Send a WebSocket protocol ping frame | `false` |
+| `mask` | Optional masking flag for protocol ping frames | Transport default |
 
-Pass `{ signal }` to `addEventListener()` to remove the registration from the client and current socket when the signal aborts. An already-aborted signal skips registration.
+`frame` is accepted as an alias for `pingFrame`. See [Advanced usage](ADVANCED_USAGE.md#heartbeats-and-inactivity) for protocol-level heartbeat behavior.
 
-Each call to `on()` registers a separate listener, even when the callback is the same. Each call to `off(eventName, listener)` removes one registration.
+## Methods
 
-`removeEventListener(eventName, listener, options)` matches an `addEventListener()` registration by event name, callback, and capture value. Pass a boolean or an options object with a `capture` property. Capture defaults to `false`.
+The client forwards the public transport properties and methods listed under [Node.js transport](#nodejs-transport).
 
-### Method: `removeAllListeners([eventName])`
+| Method | Description |
+| --- | --- |
+| `connect()` | Start a connection; resolves when socket setup finishes or is cancelled, not necessarily when open |
+| `send(data)` | Send strings, binary data or JSON-serialized objects on the current open socket |
+| `refresh([code, reason])` | Close the current socket; reconnect if enabled |
+| `close([code, reason])` | Close gracefully and stop all automatic retries |
+| `terminate()` | Forcibly close the current socket and stop retries |
+| `updateOptions(options)` | Change connection-management options at runtime |
 
-Removes listeners registered through the client for the given event from the current socket and future connections. Omit `eventName` to remove listeners for every event. The client's internal WebSocket handlers continue to run.
+`readyState` reflects the current transport's state, or is `undefined` if there is no socket. `send()` does not queue messages when offline. Call it only when the connection is open.
 
-<br>
+### Event listeners
+
+Use `on(eventName, listener)`, `once(eventName, listener)` and `off(eventName, listener)` with callback functions. `addListener()` and `removeListener()` are aliases of `on()` and `off()`. Use `listeners(eventName)` to list registered callbacks and `removeAllListeners([eventName])` to remove application listeners. Internal connection handlers stay active.
+
+Use `addEventListener(eventName, listener[, { once }])` and `removeEventListener(eventName, listener)` for the WebSocket-style API. Transport callbacks registered this way receive `ws` event objects.
+
+Listeners persist across reconnects; one-shot listeners persist only until invoked. The `onopen`, `onmessage`, `onerror` and `onclose` properties and the `binaryType` setting also carry over to replacement sockets. See [advanced event handling](ADVANCED_USAGE.md#event-listeners) for callback arguments and listener options.
+
+### Update options at runtime
+
+```js
+ws.updateOptions({
+  timeout: 60000,
+  reconnect: { maxDelay: 30000 }
+})
+```
+
+Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats; a non-positive timeout also disables the corresponding timer. See [runtime configuration](ADVANCED_USAGE.md#runtime-configuration) for details.
 
 ## Events
 
-WebSocket events are delivered to registered listeners with their original parameters. In Node.js, socket errors are handled internally so that a failed handshake can proceed to `close` and retry when reconnection is enabled, even without an application `error` listener.
+Standard transport events (`open`, `message`, `error` and `close`) are delivered with the underlying transport's arguments. The client also emits the following events, which can be handled with `on()` or `once()`.
 
-**In addition**, the following events are emitted:
+| Event | Arguments | When emitted |
+| --- | --- | --- |
+| `connecting` | `retryNumber`, `lastConnectedMts` | Just before an automatic retry starts |
+| `delay` | `retryNumber`, `delay` | When scheduling the next automatic retry |
+| `reconnected` | `retryNumber`, `lastConnectedMts` | When an automatic retry connects successfully |
+| `timeout` | `lastRefreshMts` | When the inactivity timeout expires |
+| `connectTimeout` | None | When the connection establishment deadline expires |
 
-### Event: `connecting`
-* `retryNumber` - The retry number
-* `lastConnectedMts` - Millisecond timestamp when the WebSocket last connected successfully, or `undefined` if it has not connected yet
+Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last successful connection before the outage, or `undefined` if there was none. `lastRefreshMts` is the timestamp when the inactivity timer was last reset. Both timestamps are Unix milliseconds.
 
-It is emitted just before WebSocket tries to reconnect again.
+## Node.js transport
 
+The client uses [`ws`](https://github.com/websockets/ws/blob/master/doc/ws.md) directly. It exposes `ping()`, `pong()`, `pause()`, `resume()`, `binaryType`, `bufferedAmount`, `extensions`, `isPaused`, `protocol`, `readyState`, `url`, the ready-state constants and the four WebSocket event handler properties. The active transport is accessible through `ws.ws`.
 
-<br>
+A custom factory can return a `ws` instance or a compatible Node.js transport. See [the transport requirements](ADVANCED_USAGE.md#custom-websocket-factories).
 
-### Event: `delay`
-* `retryNumber` - The retry number that will be attempted next
-* `delay` - Period of delay in milliseconds until the next connection attempt 
+## Migrating to v2
 
-It is emitted when a connection attempt has failed and there needs to be a delay until the next retry.  
+* Node.js 22.13.0 or later is required.
+* The package ships native ESM only. CommonJS can still use the named export through native Node.js ESM interoperability.
 
+## Advanced usage
 
-<br>
-
-### Event: `reconnected`
-* `retryNumber` - The number of retries needed to reconnect
-* `lastConnectedMts` - Millisecond timestamp when the WebSocket last connected successfully before the outage, or `undefined` if there was no earlier successful connection
-
-Emitted when a retry succeeds, including when a factory returns a socket that is already open. A native `open` event is forwarded if the socket emits it after attachment.
-
-
-<br>
-
-### Event: `timeout`
-* lastRefreshMts - Millisecond timestamp when WebSocket connection was last refreshed, which is when connection was open or last message was received.
-
-Emitted when the inactivity timeout expires. The client calls `terminate()` on the underlying socket when available, or requests a graceful close otherwise. If reconnection is enabled, the retry is scheduled immediately and follows the configured backoff, even if the old socket is still closing.
-
-If the close handshake is still in progress when the retry starts, use `timeout` as the disconnect notification. The client detaches the old socket when the retry starts and ignores its eventual `close` event.
-
-
-<br>
-
-### Event: `connectTimeout`
-Fires when the connection deadline expires, including while the socket factory is pending. The attempt is cancelled and a reconnect is attempted if reconnection is enabled. A pending factory can still finish, and the client closes any socket it returns after cancellation.
-Once the deadline expires, the client detaches the timed-out socket so its late events cannot affect a replacement connection.
+See [ADVANCED_USAGE.md](ADVANCED_USAGE.md) for custom WebSocket factories, reconnect lifecycle details, event handling, timeouts and transport options.
 
 ## Development
 
-Run the same checks as CI from the repository root.
+See [DEVELOPMENT.md](DEVELOPMENT.md) for development setup, tests, package verification and CI.
 
-```sh
-npm ci
-npm test
-npm run test:package
-```
+## License
 
-`npm test` includes the WebSocket integration tests, which use local servers.
-`npm run test:package` lists the package contents with `npm pack --dry-run`,
-then installs the tarball in a temporary project and checks its ESM and
-CommonJS exports. `npm publish` runs the source test suite before publishing.
+[MIT](LICENSE)

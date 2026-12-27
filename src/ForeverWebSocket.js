@@ -1,17 +1,13 @@
-import WebSocket from 'isomorphic-ws'
-import EventEmitter from 'eventemitter3'
-import { isMethod } from './utils/isMethod.js'
+import { EventEmitter } from 'node:events'
+import WebSocket from 'ws'
 import { isObject } from './utils/isObject.js'
 import { createReconnectFactory } from './factories/reconnect.js'
 import { createPingFactory } from './factories/ping.js'
-import { createTimeoutFactory} from './factories/timeout.js'
+import { createTimeoutFactory } from './factories/timeout.js'
 import { createConnectTimeoutFactory } from './factories/connectTimeout.js'
 
-function getCapture(options) {
-  return typeof options === 'boolean' ? options : Boolean(options?.capture)
-}
-
 const eventHandlerNames = ['onopen', 'onmessage', 'onerror', 'onclose']
+const webSocketStyle = Symbol('WebSocket-style listener')
 
 /**
  * This class represents a reconnecting WebSocket client. It extends the EventEmitter.
@@ -35,11 +31,8 @@ export class ForeverWebSocket extends EventEmitter {
   #pingManager
   #connectTimeoutManager
   #pendingConnect
-  // stores WebSocket registered listeners, which will be re-registered when a new WebSocket connection is established at reconnect
-  #listenersWebSocket = new Map()
   #propertyValues = {}
-  #dispatchedEvents = new WeakSet()
-  #connectionManagerDisposer
+  #connectionListeners
 
   /**
    * Constructs a new WebSocket connection with enhanced features like automatic reconnection, ping management, and connection timeout handling.
@@ -61,7 +54,7 @@ export class ForeverWebSocket extends EventEmitter {
    *
    * @param {number} [options.timeout] - The timeout in milliseconds for detecting loss of connection. A timeout event is triggered if no messages are received within this period.
    *
-   * @param {number} [options.connectTimeout] - The timeout in milliseconds for establishing the connection. If the connection is not open within this period a `connectTimeout` event is emitted, the pending connection is closed and a reconnect is attempted (if reconnection is enabled). When omitted, no connect timeout is applied. In Node.js the underlying `ws` `handshakeTimeout` option can be used as well, and is passed through to the WebSocket.
+   * @param {number} [options.connectTimeout] - The timeout in milliseconds for establishing the connection. If the connection is not open within this period a `connectTimeout` event is emitted, the pending connection is closed and a reconnect is attempted (if reconnection is enabled). When omitted, no connect timeout is applied. The underlying `ws` `handshakeTimeout` option is also passed through to the WebSocket.
    *
    * @param {object} [options.ping] - Configuration for sending ping messages to maintain the connection.
    * @param {number} [options.ping.interval] - The interval in milliseconds at which ping messages are sent.
@@ -115,106 +108,58 @@ export class ForeverWebSocket extends EventEmitter {
     return this.ws?.readyState
   }
 
-  on(eventName, listener, options) {
-    return this.#registerEventListener(eventName, listener, options, 'on')
+  on(eventName, listener) {
+    return this.#registerListener(eventName, listener, false)
   }
 
-  /**
-   * Alias for `on()`. Registers the listener so that it is re-attached when a new WebSocket is created at reconnect.
-   *
-   * @returns {this}
-   */
-  addListener(eventName, listener, options) {
-    return this.on(eventName, listener, options)
+  addListener(eventName, listener) {
+    return this.on(eventName, listener)
+  }
+
+  once(eventName, listener) {
+    return this.#registerListener(eventName, listener, true)
   }
 
   addEventListener(eventName, listener, options) {
-    if (listener == null || options?.signal?.aborted) return this
-
-    return this.#registerEventListener(eventName, listener, options, 'addEventListener')
-  }
-
-  dispatchEvent(event) {
-    const socket = this.ws
-    if (typeof socket?.dispatchEvent === 'function') {
-      if (this.#dispatchedEvents.has(event)) return socket.dispatchEvent(event)
-
-      this.#dispatchedEvents.add(event)
-      try {
-        return socket.dispatchEvent(event)
-      } finally {
-        this.#dispatchedEvents.delete(event)
-      }
-    }
-
-    // Use EventTarget's propagation and cancellation rules even without a native socket.
-    const target = new EventTarget()
-    const registrations = this.#listenersWebSocket.get(event?.type)
-    for (const registration of registrations ?? []) {
-      target.addEventListener(event.type, (...args) => {
-        if (registrations.has(registration)) registration.emitterCallback.apply(this, args)
-      }, registration.method === 'addEventListener' ? registration.options : undefined)
-    }
-    const handlerName = 'on' + event?.type
-    const handler = eventHandlerNames.includes(handlerName) && this[handlerName]
-    if (typeof handler === 'function') {
-      target.addEventListener(event.type, (event) => {
-        if (handler.call(this, event) === false) event.preventDefault()
-      })
-    }
-    return target.dispatchEvent(event)
-  }
-
-  once(eventName, listener, options) {
-    return this.#registerEventListener(eventName, listener, options, 'on', true)
-  }
-
-  listeners(eventName) {
-    return Array.from(this.#listenersWebSocket.get(eventName) ?? [], ({ listener }) => listener)
+    return this.#registerListener(eventName, listener, options?.once, true)
   }
 
   off(eventName, listener) {
-    if (!listener) return this.removeAllListeners(eventName)
+    if (listener === undefined) return this.removeAllListeners(eventName)
 
-    const registrations = this.#listenersWebSocket.get(eventName)
-    const registration = registrations && [...registrations].reverse().find((entry) => entry.listener === listener)
-    if (registration) {
-      this.#removeEventListenerRegistration(eventName, registration)
-    }
+    const callback = this.rawListeners(eventName).findLast((entry) =>
+      entry === listener || entry.listener === listener)
+    if (callback) this.#removeListener(eventName, callback)
     return this
   }
 
-  /**
-   * Alias for `off()`. Deregisters the listener so that it is no longer re-attached at reconnect.
-   *
-   * @returns {this}
-   */
   removeListener(eventName, listener) {
     return this.off(eventName, listener)
   }
 
-  removeEventListener(eventName, listener, options) {
-    const registrations = this.#listenersWebSocket.get(eventName)
-    if (!registrations) return this
-
-    const capture = getCapture(options)
-    for (const registration of [...registrations]) {
-      if (registration.method === 'addEventListener' && registration.listener === listener &&
-          registration.capture === capture) {
-        this.#removeEventListenerRegistration(eventName, registration)
-      }
-    }
+  removeEventListener(eventName, listener) {
+    const callback = this.rawListeners(eventName).find((entry) =>
+      entry[webSocketStyle] && entry.listener === listener)
+    if (callback) this.#removeListener(eventName, callback)
     return this
   }
 
   removeAllListeners(eventName) {
-    const names = eventName === undefined ? [...this.#listenersWebSocket.keys()] : [eventName]
+    const names = eventName === undefined ? this.eventNames() : [eventName]
     for (const name of names) {
-      for (const registration of [...(this.#listenersWebSocket.get(name) ?? [])]) {
-        this.#removeEventListenerRegistration(name, registration)
+      if (eventName === undefined && name === 'removeListener') continue
+      for (const callback of this.rawListeners(name).reverse()) {
+        this.#removeListener(name, callback)
       }
     }
+    if (eventName === undefined) this.removeAllListeners('removeListener')
     return this
+  }
+
+  emit(eventName, ...args) {
+    // Connection failures must still recover when applications have no error listener.
+    if (eventName === 'error' && this.listenerCount(eventName) === 0) return false
+    return super.emit(eventName, ...args)
   }
 
   /**
@@ -320,8 +265,7 @@ export class ForeverWebSocket extends EventEmitter {
     }
 
     this.ws = socket
-    this.#reattachConnectionManagers()
-    this.#reattachEventListeners()
+    this.#attachSocketListeners(socket)
     this.#applyPropertyValues()
     if (this.#isWebSocketOpen()) {
       this.#handleSocketOpen()
@@ -355,18 +299,12 @@ export class ForeverWebSocket extends EventEmitter {
 
   /**
    * Terminates the WebSocket (forcibly closes the connection) and stops reconnecting.
-   *
-   * For some browser WebSocket implementation this method is not available, in which case internally this calls `WebSocket.close()`.
    */
   terminate() {
     this.#cancelPendingConnect()
     this.#stopConnectionManagers()
     this.#reconnectManager?.stop()
-    if (typeof this.ws?.terminate === 'function') {
-      this.ws?.terminate()
-    } else {
-      this.ws?.close()
-    }
+    this.ws?.terminate()
   }
 
   /**
@@ -451,233 +389,123 @@ export class ForeverWebSocket extends EventEmitter {
     }
   }
 
-  #registerEventListener(eventName, listener, options, method, once = options?.once) {
-    const eventTarget = method === 'addEventListener'
-    if (typeof listener !== 'function' && !(eventTarget && typeof listener === 'object')) {
-      throw new TypeError('The listener must be a function')
+  #registerListener(eventName, listener, once, webSocket = false) {
+    if (typeof listener !== 'function') throw new TypeError('The listener must be a function')
+    if (webSocket && this.rawListeners(eventName).some((entry) =>
+      entry[webSocketStyle] && entry.listener === listener)) return this
+
+    // Use the same registration on the client and socket so a one-shot listener
+    // is consumed by whichever emits first, while keeping the emitter as `this`.
+    const client = this
+    function callback(...args) {
+      if (this !== client && this !== client.ws) return
+      if (once) {
+        if (!client.rawListeners(eventName).includes(callback)) return
+        client.#removeListener(eventName, callback)
+      }
+      listener.apply(this, args)
     }
 
-    const registrations = this.#listenersWebSocket.get(eventName) ?? new Set()
-    const capture = eventTarget && getCapture(options)
-    if (eventTarget) {
-      for (const registration of registrations) {
-        if (registration.method === method && registration.listener === listener &&
-            registration.capture === capture && !registration.options?.signal?.aborted) {
-          return this
-        }
-      }
-
-      options = { capture, once, passive: options?.passive, signal: options?.signal }
-    }
-
-    const signal = eventTarget && options.signal
-    const owner = this
-    const onCallback = once ? emitterCallback : listener
-    const registration = { listener, options, method, capture, emitterCallback, onCallback }
-    function emitterCallback(...args) {
-      if (signal?.aborted) return
-
-      // Consume this registration before invoking it, including on a reentrant emit.
-      if (!once || owner.#removeEventListenerRegistration(eventName, registration)) {
-        if (typeof listener === 'function') {
-          listener.apply(this, args)
-        } else {
-          listener.handleEvent(...args)
-        }
-      }
-    }
-
-    this.#attachEventListener(eventName, registration)
-    this.#listenersWebSocket.set(eventName, registrations)
-    registrations.add(registration)
-    super.on(eventName, emitterCallback)
-
-    if (signal) {
-      const abort = () => {
-        if (signal.aborted) this.#removeEventListenerRegistration(eventName, registration)
-      }
-      registration.removeAbortListener = () => signal.removeEventListener('abort', abort)
-      if (signal.aborted) {
-        abort()
-      } else {
-        signal.addEventListener('abort', abort)
-      }
-    }
+    callback.listener = listener
+    callback[webSocketStyle] = webSocket
+    super.on(eventName, callback)
+    if (this.ws) this.#attachListener(this.ws, eventName, callback)
     return this
   }
 
-  #removeEventListenerRegistration(eventName, registration) {
-    const registrations = this.#listenersWebSocket.get(eventName)
-    if (!registrations?.delete(registration)) return false
-
-    if (registrations.size === 0) this.#listenersWebSocket.delete(eventName)
-    super.off(eventName, registration.emitterCallback)
-    registration.removeAbortListener?.()
-    this.#detachEventListener(eventName, registration)
-    return true
-  }
-
-  #attachEventListener(eventName, { emitterCallback, onCallback, options, method }) {
-    const socket = this.ws
-    if (method === 'on' && typeof socket?.on === 'function') {
-      socket.on(eventName, onCallback, options)
-    } else if (typeof eventName !== 'symbol') {
-      // Use a distinct callback per registration because EventTarget deduplicates callbacks.
-      socket?.addEventListener(eventName, emitterCallback, method === 'addEventListener' ? options : undefined)
+  #attachListener(socket, eventName, callback) {
+    if (!(webSocketStyle in callback)) return
+    // The native emitter reports registration changes on the client itself.
+    if (eventName === 'newListener' || eventName === 'removeListener') return
+    if (callback[webSocketStyle]) {
+      socket.addEventListener(eventName, callback)
+    } else {
+      socket.on(eventName, callback)
     }
   }
 
-  #detachEventListener(eventName, { emitterCallback, onCallback, capture, method }, socket = this.ws) {
-    if (!socket) return
-
-    if (method === 'on' && typeof socket.on === 'function') {
-      const off = socket.off ?? socket.removeListener
-      off?.call(socket, eventName, onCallback)
-    } else if (typeof eventName !== 'symbol') {
-      socket.removeEventListener(eventName, emitterCallback, { capture })
+  #detachListener(socket, eventName, callback) {
+    if (!(webSocketStyle in callback)) return
+    if (callback[webSocketStyle]) {
+      socket.removeEventListener(eventName, callback)
+    } else {
+      socket.removeListener(eventName, callback)
     }
+  }
+
+  #removeListener(eventName, callback) {
+    if (this.ws) this.#detachListener(this.ws, eventName, callback)
+    super.removeListener(eventName, callback)
   }
 
   #isWebSocketOpen() {
     return this.ws?.readyState === WebSocket.OPEN
   }
 
-  #reattachConnectionManagers() {
-    // Capture the socket these handlers belong to, so events coming from a socket which has
-    // been superseded in the meantime (e.g. by `connect()`) are ignored.
-    const socket = this.ws
-    const disposers = []
-    this.#connectionManagerDisposer = { socket, disposers }
-
-    const addEventListener = (eventName, listener) => {
-      disposers.push(() => socket.removeEventListener(eventName, listener))
-      socket.addEventListener(eventName, listener)
+  #attachSocketListeners(socket) {
+    let opened = socket.readyState === WebSocket.OPEN
+    const resetInactivity = () => {
+      if (this.ws === socket) this.#timeoutManager?.reset()
     }
-    const addEmitterListener = (eventName, listener) => {
-      socket.on(eventName, listener)
-      const off = socket.off ?? socket.removeListener
-      if (typeof off === 'function') {
-        disposers.push(() => off.call(socket, eventName, listener))
-      }
-    }
-
-    addEventListener('open', (event) => {
-      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
-
-      this.#handleSocketOpen()
-    })
-
-    // When a message is received, reset timeout manager
-    addEventListener('message', (event) => {
-      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
-      this.#timeoutManager?.reset()
-    })
-
-    // When a ping or pong frame is received, refresh timeout manager
-    // Note: Not all WebSocket implementations support `on()` method and `ping`/`pong` events
-    if (typeof socket.on === 'function') {
-      // Node's ws emits 'error' before 'close' on handshake failure. Keep the error
-      // handled so 'close' can drive reconnection even without a user listener.
-      addEmitterListener('error', () => {})
-
-      addEmitterListener('pong', () => {
+    const listeners = {
+      open: () => {
+        opened = true
+        if (this.ws === socket) this.#handleSocketOpen()
+      },
+      message: resetInactivity,
+      ping: resetInactivity,
+      pong: resetInactivity,
+      error: () => {
+        // ws emits handshake errors before close. A throwing application listener
+        // can interrupt that sequence, so recover if the socket remains closing.
+        if (opened || socket.readyState !== WebSocket.CLOSING) return
+        queueMicrotask(() => {
+          if (this.ws === socket && socket.readyState === WebSocket.CLOSING) {
+            this.#stopConnectionManagers()
+            this.#scheduleNextConnect()
+          }
+        })
+      },
+      close: () => {
         if (this.ws !== socket) return
-        this.#timeoutManager?.reset()
-      })
 
-      addEmitterListener('ping', () => {
-        if (this.ws !== socket) return
-        this.#timeoutManager?.reset()
-      })
+        this.#stopConnectionManagers()
+        // Let application close handlers finish before releasing the transport.
+        queueMicrotask(() => {
+          if (this.ws === socket) this.#releaseSocket(socket)
+        })
+        this.#scheduleNextConnect()
+      },
     }
-
-    // When WebSocket closes, stop ping and timeout managers and schedule next reconnect if reconnect manager is defined and not stopped manually.
-    addEventListener('close', (event) => {
-      if (this.ws !== socket || this.#dispatchedEvents.has(event)) return
-
-      this.#stopConnectionManagers()
-      // Let close listeners finish before releasing the closed transport.
-      queueMicrotask(() => {
-        if (this.ws === socket) this.#releaseSocket(socket)
-      })
-      this.#scheduleNextConnect()
-    })
-  }
-
-  /*
-    Attach registered event listeners to the new underlying WebSocket object
-   */
-  #reattachEventListeners() {
-    for (const [eventName, registrations] of this.#listenersWebSocket) {
-      for (const registration of registrations) {
-        this.#attachEventListener(eventName, registration)
-      }
+    this.#connectionListeners = listeners
+    for (const [name, listener] of Object.entries(listeners)) socket.on(name, listener)
+    for (const name of this.eventNames()) {
+      for (const callback of this.rawListeners(name)) this.#attachListener(socket, name, callback)
     }
-  }
-
-  #detachConnectionManagerListeners(socket) {
-    const disposer = this.#connectionManagerDisposer
-    if (disposer?.socket !== socket) return
-
-    this.#connectionManagerDisposer = undefined
-    for (const dispose of disposer.disposers.reverse()) {
-      try {
-        dispose()
-      } catch {
-        // Continue cleaning up the remaining listeners.
-      }
-    }
-  }
-
-  #detachSocketListeners(socket) {
-    for (const [eventName, registrations] of this.#listenersWebSocket) {
-      for (const registration of registrations) {
-        try {
-          this.#detachEventListener(eventName, registration, socket)
-        } catch {
-          // Continue cleaning up the socket if a listener cannot be detached.
-        }
-      }
-    }
-
-    for (const name of eventHandlerNames) {
-      const handler = this.#propertyValues[name]
-      if (typeof handler !== 'function') continue
-
-      try {
-        if (socket[name] === handler) socket[name] = null
-      } catch {
-        // Continue cleanup if the socket does not support clearing this property.
-      }
-    }
-
-    this.#detachConnectionManagerListeners(socket)
   }
 
   #releaseSocket(socket) {
-    if (this.ws === socket) this.ws = null
-    this.#detachSocketListeners(socket)
+    const listeners = this.#connectionListeners
+    this.ws = null
+    this.#connectionListeners = undefined
+    for (const name of this.eventNames()) {
+      for (const callback of this.rawListeners(name)) this.#detachListener(socket, name, callback)
+    }
+    for (const name of eventHandlerNames) {
+      const handler = this.#propertyValues[name]
+      if (typeof handler === 'function' && socket[name] === handler) socket[name] = null
+    }
+    for (const [name, listener] of Object.entries(listeners)) {
+      socket.removeListener(name, listener)
+    }
   }
 
-  #cleanupWebSocket(forceTerminate = false) {
+  #cleanupWebSocket() {
     const socket = this.ws
     if (!socket) return
 
-    this.ws = null
-    this.#detachSocketListeners(socket)
-
-    try {
-      // Close the WebSocket if it's not already closed, using terminate if available for non-open states
-      if (socket.readyState !== WebSocket.CLOSED) {
-        if (forceTerminate || socket.readyState !== WebSocket.OPEN) {
-          this.#abortSocket(socket)
-        } else {
-          socket.close()
-        }
-      }
-    } catch {
-      // Handle or ignore the error silently without using console.log
-    }
+    this.#releaseSocket(socket)
+    this.#abortSocket(socket)
   }
 
   /**
@@ -729,62 +557,41 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #replicateWebSocketProperties() {
-    // Dynamically add properties and methods from the WebSocket class to this instance, excluding reserved names.
-    // This ensures the instance mimics the WebSocket API closely, providing a familiar interface to users.
-    const manuallyDefinedPropertyNames = ['close', 'send', 'terminate', 'constructor', 'readyState', 'addEventListener', 'removeEventListener', 'dispatchEvent']
-    // Default values returned while the underlying WebSocket does not exist
-    const defaultValueGetters = {
-      binaryType: () => 'blob',
-      bufferedAmount: () => 0,
-      extensions: () => '',
-      isPaused: () => false,
-      protocol: () => '',
-      url: () => this.#address,
+    const defaults = {
+      bufferedAmount: 0,
+      extensions: '',
+      isPaused: false,
+      protocol: '',
+      url: this.#address,
+      CONNECTING: WebSocket.CONNECTING,
+      OPEN: WebSocket.OPEN,
+      CLOSING: WebSocket.CLOSING,
+      CLOSED: WebSocket.CLOSED,
     }
-    const propertyNames = Object.getOwnPropertyNames(WebSocket.prototype)
-    for (const propertyName of propertyNames) {
-      if (manuallyDefinedPropertyNames.includes(propertyName)) continue
-
-      if (isMethod(WebSocket.prototype, propertyName)) {
-        this[propertyName] = (...args) => this.ws[propertyName](...args)
-      } else {
-        const eventHandler = eventHandlerNames.includes(propertyName)
-        Object.defineProperty(this, propertyName, {
-          get: () => {
-            if (this.ws) {
-              return this.ws[propertyName]
-            }
-            if (Object.prototype.hasOwnProperty.call(this.#propertyValues, propertyName)) {
-              return this.#propertyValues[propertyName]
-            }
-            return eventHandler ? null : defaultValueGetters[propertyName]?.()
-          },
-          set: (value) => {
-            if (eventHandler && typeof value !== 'function') value = null
-
-            if (this.ws) {
-              this.ws[propertyName] = value
-            }
-            if (!this.ws || eventHandler || propertyName === 'binaryType') {
-              // Read back the live value in case the socket ignored the assignment.
-              this.#propertyValues[propertyName] = this.ws ? this.ws[propertyName] : value
-            }
-          }
-        })
-      }
+    for (const [name, value] of Object.entries(defaults)) {
+      Object.defineProperty(this, name, {
+        get: () => this.ws ? this.ws[name] : value,
+      })
+    }
+    for (const name of ['ping', 'pong', 'pause', 'resume']) {
+      this[name] = (...args) => this.ws[name](...args)
+    }
+    for (const name of ['binaryType', ...eventHandlerNames]) {
+      const defaultValue = name === 'binaryType' ? 'blob' : null
+      Object.defineProperty(this, name, {
+        get: () => this.ws ? this.ws[name] : (this.#propertyValues[name] ?? defaultValue),
+        set: (value) => {
+          if (name !== 'binaryType' && typeof value !== 'function') value = null
+          if (this.ws) this.ws[name] = value
+          this.#propertyValues[name] = this.ws ? this.ws[name] : value
+        },
+      })
     }
   }
 
-  /*
-    Apply remembered property values to the new socket.
-  */
   #applyPropertyValues() {
-    for (const [propertyName, value] of Object.entries(this.#propertyValues)) {
-      try {
-        this.ws[propertyName] = value
-      } catch (error) {
-        // Some WebSocket properties are read-only; ignore
-      }
+    for (const [name, value] of Object.entries(this.#propertyValues)) {
+      this.ws[name] = value
     }
   }
 
@@ -864,7 +671,7 @@ export class ForeverWebSocket extends EventEmitter {
         if (this.readyState === WebSocket.OPEN) {
           // `pingFrame` is the documented name, `frame` is accepted as an alias
           const sendAsPingFrame = currentPingOptions.pingFrame ?? currentPingOptions.frame
-          if (typeof this.ping === 'function' && sendAsPingFrame) {
+          if (sendAsPingFrame) {
             this.ping(currentPingOptions.data, currentPingOptions.mask)
           } else {
             this.send(currentPingOptions.data)
@@ -925,13 +732,11 @@ export class ForeverWebSocket extends EventEmitter {
     } finally {
       if (this.ws === socket) {
         this.#stopConnectionManagers()
-        if (socket.readyState === WebSocket.OPEN) {
-          this.#abortSocket(socket)
-        }
-        // A transport without terminate() can stay CLOSING while we start the next attempt.
-        if (this.ws === socket) {
-          if (socket.readyState === WebSocket.OPEN) this.#cleanupWebSocket()
-          this.#scheduleNextConnect()
+        try {
+          if (socket.readyState === WebSocket.OPEN) socket.terminate()
+        } finally {
+          // A terminated transport can still be closing when the retry starts.
+          if (this.ws === socket) this.#scheduleNextConnect()
         }
       }
     }
@@ -984,7 +789,7 @@ export class ForeverWebSocket extends EventEmitter {
         // Detach the socket before its close event can reach user listeners or schedule a second retry.
         this.#pendingConnect = undefined
         this.#stopConnectionManagers()
-        this.#cleanupWebSocket(true)
+        this.#cleanupWebSocket()
         this.#scheduleNextConnect()
       }
     }
@@ -997,20 +802,17 @@ export class ForeverWebSocket extends EventEmitter {
   }
 
   #abortSocket(socket) {
-    if (!socket) return
+    if (socket.readyState === WebSocket.CLOSED) return
 
+    // Detached sockets can still emit a handshake error before closing.
+    const ignoreError = () => {}
+    const removeErrorHandler = () => socket.removeListener('error', ignoreError)
+    socket.on('error', ignoreError)
+    socket.once('close', removeErrorHandler)
     try {
-      // Aborting a Node.js handshake can emit an error before a late socket has any listeners.
-      if (typeof socket.on === 'function') {
-        socket.on('error', () => {})
-      }
-      if (typeof socket.terminate === 'function') {
-        socket.terminate()
-      } else {
-        socket.close()
-      }
+      socket.terminate()
     } catch {
-      // Continue recovery if the transport throws while closing.
+      // Teardown of a discarded socket must not interrupt the next attempt.
     }
   }
 

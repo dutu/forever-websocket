@@ -1,15 +1,16 @@
+import { EventEmitter } from 'node:events'
+
 /**
- * Minimal WebSocket stand-in used to drive `ForeverWebSocket` deterministically in tests.
- * It mimics both the browser (EventTarget) and the `ws` (EventEmitter + `ping`/`pong`/`terminate`)
- * APIs, and records the calls made to it.
+ * Minimal ws-compatible transport for deterministic connection tests.
  */
-export class FakeSocket {
+export class FakeSocket extends EventEmitter {
   static CONNECTING = 0
   static OPEN = 1
   static CLOSING = 2
   static CLOSED = 3
 
   constructor(name = 'socket') {
+    super()
     this.name = name
     this.readyState = FakeSocket.CONNECTING
     this.binaryType = 'blob'
@@ -21,62 +22,30 @@ export class FakeSocket {
     this.closedCount = 0
     this.pingCount = 0
     this.sentMessages = []
-    this._listeners = {}
-    this._onListeners = {}
-  }
-
-  // EventTarget API
-  addEventListener(eventName, listener) {
-    ;(this._listeners[eventName] ??= []).push(listener)
-  }
-
-  removeEventListener(eventName, listener) {
-    if (this._listeners[eventName]) {
-      this._listeners[eventName] = this._listeners[eventName].filter((entry) => entry !== listener)
-    }
-  }
-
-  // EventEmitter API (used by the `ws` implementation for `ping`/`pong`)
-  on(eventName, listener) {
-    ;(this._onListeners[eventName] ??= []).push(listener)
-  }
-
-  off(eventName, listener) {
-    if (this._onListeners[eventName]) {
-      this._onListeners[eventName] = this._onListeners[eventName].filter((entry) => entry !== listener)
-    }
   }
 
   // Test helpers to simulate events coming from the server
-  emitEvent(eventName, ...args) {
-    for (const listener of [...(this._listeners[eventName] ?? [])]) {
-      listener(...args)
-    }
-    for (const listener of [...(this._onListeners[eventName] ?? [])]) {
-      listener(...args)
-    }
-  }
-
   simulateOpen() {
     this.readyState = FakeSocket.OPEN
-    this.emitEvent('open')
+    this.emit('open')
   }
 
   simulateMessage(data) {
-    this.emitEvent('message', data)
+    this.emit('message', data)
   }
 
   simulatePing(data) {
-    this.emitEvent('ping', data)
+    this.emit('ping', data)
   }
 
   simulatePong(data) {
-    this.emitEvent('pong', data)
+    this.emit('pong', data)
   }
 
-  simulateClose() {
+  simulateClose(code = 1006, reason = Buffer.alloc(0)) {
     this.readyState = FakeSocket.CLOSED
-    this.emitEvent('close', {})
+    this.emit('close', code, reason)
+    this.onclose?.({ code, reason: reason.toString() })
   }
 
   // WebSocket API
@@ -92,13 +61,13 @@ export class FakeSocket {
   close(code, reason) {
     this.closedCount += 1
     this.readyState = FakeSocket.CLOSED
-    queueMicrotask(() => this.emitEvent('close', { code, reason }))
+    queueMicrotask(() => this.simulateClose(code, reason))
   }
 
   terminate() {
     this.terminatedCount += 1
     this.readyState = FakeSocket.CLOSED
-    queueMicrotask(() => this.emitEvent('close', {}))
+    queueMicrotask(() => this.simulateClose())
   }
 }
 

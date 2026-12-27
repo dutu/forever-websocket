@@ -22,11 +22,14 @@ function pingPayloadSize(data) {
 
 export function validateOptions({ reconnect, ping, timeout, connectTimeout }) {
   if (isObject(reconnect)) {
-    const { initialDelay, maxDelay, factor } = reconnect
+    const { initialDelay, maxDelay, factor, strategy } = reconnect
     if (initialDelay !== undefined) validateDelay('reconnect.initialDelay', initialDelay)
     if (maxDelay !== undefined) validateDelay('reconnect.maxDelay', maxDelay)
     if (factor !== undefined && (!Number.isFinite(factor) || factor < 1)) {
       throw new RangeError('reconnect.factor must be a finite number greater than or equal to 1')
+    }
+    if (strategy !== undefined && strategy !== 'fibonacci' && strategy !== 'exponential') {
+      throw new RangeError("reconnect.strategy must be 'fibonacci' or 'exponential'")
     }
   }
 

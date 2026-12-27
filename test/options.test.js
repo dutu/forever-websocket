@@ -4,7 +4,7 @@ import { ForeverWebSocket } from 'forever-websocket'
 import { createPingFactory } from '../src/factories/ping.js'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
-test('constructor and runtime options reject unsafe timer values', () => {
+test('constructor and runtime options reject invalid timer and backoff values', () => {
   const ws = new ForeverWebSocket('ws://x', { automaticOpen: false })
   const unsafeDelays = [Infinity, -Infinity, NaN, 2 ** 31, 0.5, '100']
   const assertInvalid = (options, property) => {
@@ -29,6 +29,9 @@ test('constructor and runtime options reject unsafe timer values', () => {
   assertInvalid({ reconnect: { initialDelay: 0 } }, 'reconnect.initialDelay')
   for (const factor of [0.5, NaN, Infinity, '2']) {
     assertInvalid({ reconnect: { strategy: 'exponential', factor } }, 'reconnect.factor')
+  }
+  for (const strategy of ['exponental', 'toString', null]) {
+    assertInvalid({ reconnect: { strategy } }, 'reconnect.strategy')
   }
 })
 

@@ -108,9 +108,10 @@ The same validation rules apply to constructor options and runtime updates:
 * `reconnect.initialDelay`, `reconnect.maxDelay`, `ping.interval` and enabled `timeout` or `connectTimeout` values must be finite numbers between 1 and 2,147,483,647 ms, inclusive (Node.js's maximum supported timer delay).
 * `timeout` and `connectTimeout` can be disabled with `null` or a finite non-positive number. Disable automatic retries or heartbeats with `reconnect: null` or `ping: null`, respectively.
 * `reconnect.factor`, when supplied, must be a finite number of at least 1.
+* `reconnect.strategy`, when supplied, must be `'fibonacci'` or `'exponential'`.
 * Protocol ping payloads cannot exceed 125 bytes. See [Heartbeats and inactivity](#heartbeats-and-inactivity).
 
-Out-of-range timer values, backoff factors and oversized protocol ping payloads throw a `RangeError`. Runtime updates are validated against the merged settings before they take effect, so a rejected validation leaves the existing settings and active timers unchanged.
+Invalid timer values, backoff factors, reconnect strategies and oversized protocol ping payloads throw a `RangeError`. Runtime updates are validated against the merged settings before they take effect, so a rejected validation leaves the existing settings and active timers unchanged.
 
 ## Runtime configuration
 

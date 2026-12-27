@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/dutu/forever-websocket/actions/workflows/ci.yml)
 
-A lightweight WebSocket client for Node.js with automatic reconnection, configurable backoff, heartbeats and timeouts..
+A lightweight WebSocket client for Node.js with automatic reconnection, configurable backoff, heartbeats and timeouts.
 
 ## Contents
 
@@ -16,6 +16,7 @@ A lightweight WebSocket client for Node.js with automatic reconnection, configur
 * [Migrating to v2](#migrating-to-v2)
 * [Advanced usage](#advanced-usage)
 * [Development](#development)
+* [Release history](#release-history)
 * [License](#license)
 
 ## Installation
@@ -108,8 +109,6 @@ This stops automatic reconnection. Call `connect()` to start again. Use `refresh
 
 All durations are in milliseconds. Reconnection is enabled by default; timeouts and heartbeats are opt-in.
 
-Active timers accept finite numbers from 1 through 2,147,483,647 ms. `timeout` and `connectTimeout` also accept `null` or a finite non-positive number to disable the timer. These rules apply at construction and when updating options.
-
 | Option | Description | Default |
 | --- | --- | --- |
 | `automaticOpen` | Start connecting on construction | `true` |
@@ -118,6 +117,8 @@ Active timers accept finite numbers from 1 through 2,147,483,647 ms. `timeout` a
 | `timeout` | Maximum inactivity period on an open connection | Disabled |
 | `ping` | Periodic heartbeat options; `null` disables heartbeats | Disabled |
 | `createWebSocket` | Custom function returning a new socket or a promise for one | Built-in transport |
+
+Use finite timer durations of at least 1 ms when enabled. Set `timeout` or `connectTimeout` to `null` or a finite non-positive number to disable it. See [configuration limits](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#configuration-limits) for validation rules.
 
 Additional constructor options are passed to the default transport as [`ws` client options](https://github.com/websockets/ws/blob/master/doc/ws.md#new-websocketaddress-protocols-options), including headers and `handshakeTimeout`. A custom factory is responsible for configuring its own socket.
 
@@ -128,7 +129,7 @@ Additional constructor options are passed to the default transport as [`ws` clie
 | `strategy` | `'fibonacci'` or `'exponential'` backoff | `'fibonacci'` |
 | `initialDelay` | Initial retry delay | `50` |
 | `maxDelay` | Maximum retry delay | `10000` |
-| `factor` | Finite delay multiplier of at least 1 for exponential backoff | `1.5` |
+| `factor` | Multiplier for exponential backoff (finite number of at least 1) | `1.5` |
 | `randomizeDelay` | Apply up to 20% jitter without exceeding `maxDelay` | `true` |
 
 The backoff resets after a successful connection. Retries continue until a connection succeeds or reconnection is stopped or disabled. Use `reconnect: null` for a single connection attempt.
@@ -152,7 +153,7 @@ Use a heartbeat payload recognized by your server. Heartbeats only run while the
 
 | `ping` option | Description | Default |
 | --- | --- | --- |
-| `interval` | Time between heartbeats; specify when enabling ping | None |
+| `interval` | Time between heartbeats; required when enabling ping | None |
 | `data` | Payload to send, up to 125 bytes for a protocol ping | None |
 | `pingFrame` | Send a WebSocket protocol ping frame | `false` |
 | `mask` | Optional masking flag for protocol ping frames | Transport default |
@@ -183,7 +184,7 @@ ws.updateOptions({
 })
 ```
 
-Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats. See [runtime configuration](ADVANCED_USAGE.md#runtime-configuration) for details.
+Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats. See [runtime configuration](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#runtime-configuration) for details.
 
 ## Event listeners
 
@@ -224,7 +225,7 @@ ws.addEventListener('message', (event) => {
 
 Only the `once` option is supported. Use the EventEmitter API for other transport events, connection-management events and factory errors.
 
-The `onopen`, `onmessage`, `onerror` and `onclose` properties also accept function callbacks and persist across reconnects. Assign `null` to clear them. The `binaryType` setting is preserved as well.
+The `onopen`, `onmessage`, `onerror` and `onclose` properties also accept function callbacks and persist across reconnects. Assign `null` to clear them.
 
 ## Events
 
@@ -251,17 +252,19 @@ Handle the following client events using `on()` or `once()`.
 | --- | --- | --- |
 | `connecting` | `retryNumber`, `lastConnectedMts` | Just before an automatic retry starts |
 | `delay` | `retryNumber`, `delay` | When scheduling the next automatic retry |
-| `reconnected` | `retryNumber`, `lastConnectedMts` | When an automatic retry connects successfully |
+| `reconnected` | `retryNumber`, `lastConnectedMts` | When an automatic retry connects successfully, before the client's `open` listeners |
 | `timeout` | `lastRefreshMts` | When the inactivity timeout expires |
 | `connectTimeout` | None | When the connection establishment deadline expires |
 
-Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last successful connection before the outage, or `undefined` if there was none. It includes connections that opened before reconnection was enabled. `lastRefreshMts` is the timestamp when the inactivity timer was last reset. Both timestamps are Unix milliseconds.
+Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the previous successful connection in the current connection lifecycle, or `undefined` if none has succeeded. `lastRefreshMts` is the timestamp when the inactivity timer was last reset. Both timestamps are Unix milliseconds.
+
+Use `open` for authentication and restoring subscriptions, and `reconnected` for reconnect-specific notifications. See [connection lifecycle](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#connection-lifecycle) for event ordering and the already-open factory case.
 
 ## Node.js transport
 
 The client uses [`ws`](https://github.com/websockets/ws/blob/master/doc/ws.md) directly. It exposes `ping()`, `pong()`, `pause()`, `resume()`, `binaryType`, `bufferedAmount`, `extensions`, `isPaused`, `protocol`, `readyState`, `url`, the ready-state constants and the four WebSocket event handler properties. The active transport is accessible through `ws.ws`.
 
-`binaryType` defaults to `'nodebuffer'` with the built-in transport and reports that same default when no socket is attached, unless you assign a different value.
+With the built-in transport, `binaryType` defaults to `'nodebuffer'`, including when no socket is attached. Values assigned through the client persist across reconnects.
 
 A custom factory can return a `ws` instance or a compatible Node.js transport. See [the transport requirements](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#custom-websocket-factories).
 
@@ -277,6 +280,10 @@ See [ADVANCED_USAGE.md](https://github.com/dutu/forever-websocket/blob/master/AD
 ## Development
 
 See [DEVELOPMENT.md](https://github.com/dutu/forever-websocket/blob/master/DEVELOPMENT.md) for development setup, tests, package verification and CI.
+
+## Release history
+
+See [GitHub Releases](https://github.com/dutu/forever-websocket/releases).
 
 ## License
 

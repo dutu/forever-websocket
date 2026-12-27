@@ -50,4 +50,6 @@ Run all local checks before publishing, and inspect the package contents:
 npm pack --dry-run
 ```
 
-The npm package includes the runtime source, README, changelog, license and package metadata. The advanced usage and development guides remain in the GitHub repository. `npm publish` runs the source tests through `prepublishOnly`; run `npm run test:package` separately beforehand. No build artifacts or development-specific loaders are required.
+The npm package includes the runtime source and standard npm metadata and documentation. The advanced usage and development guides remain in the GitHub repository. `npm publish` runs the source tests through `prepublishOnly`; run `npm run test:package` separately beforehand. No build artifacts or development-specific loaders are required.
+
+Record user-facing changes in [GitHub Releases](https://github.com/dutu/forever-websocket/releases).

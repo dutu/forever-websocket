@@ -7,6 +7,7 @@ See the [README](README.md) for installation, quick start and the main API refer
 * [Connection lifecycle](#connection-lifecycle)
 * [Custom WebSocket factories](#custom-websocket-factories)
 * [Heartbeats and inactivity](#heartbeats-and-inactivity)
+* [Configuration limits](#configuration-limits)
 * [Runtime configuration](#runtime-configuration)
 * [Event listeners](#event-listeners)
 * [Errors and application recovery](#errors-and-application-recovery)
@@ -23,7 +24,9 @@ The client owns one current transport. When a connection closes and automatic re
 
 The `connecting` event is specific to automatic retries, not the initial connection. `delay` announces each scheduled retry. Both can be used to cancel a retry by calling `close()` inside the listener.
 
-A successful retry emits `reconnected` in addition to the transport's `open` event, if the transport emits one after attachment. Use `open` for normal subscription or authentication setup, rather than performing the same work in both handlers.
+On a successful automatic retry, the client updates its connection state, resets the backoff and emits `reconnected` **before** `open` listeners registered on the client are invoked. If a custom factory returns an already-open socket, the client emits `reconnected` without replaying `open`. Use `open` for authentication and restoring subscriptions, and `reconnected` for monitoring or reconnect-specific notifications. Avoid performing the same setup in both handlers.
+
+The `lastConnectedMts` argument of `connecting` and `reconnected` refers to the previous successful connection, including connections established before reconnection was enabled. A manual `connect()` that starts a new attempt resets this timestamp history. Until a connection succeeds in that lifecycle, the value is `undefined`.
 
 `ws.ws` refers to the current underlying transport if one exists. Prefer the public client methods. Registrations made directly on the transport do not automatically carry over to future sockets. `readyState` may become `undefined` after a closed transport is released.
 
@@ -72,14 +75,14 @@ Replace the URL and authorization scheme with those used by your server. Set `WS
 
 `connectTimeout` applies to the whole attempt, including the time spent waiting for the factory. A timeout releases the pending `connect()` call and triggers a retry if enabled. It does not cancel the factory's own asynchronous work; any socket returned after cancellation is discarded. Arrange cancellation of external token requests or other resources yourself if necessary.
 
-Prefer returning a newly created socket before it opens. If the factory returns an already-open socket, the client starts its configured ping and inactivity timers immediately. An automatic retry can emit `reconnected`, but an earlier `open` event is not replayed. A socket returned in `CLOSING` or `CLOSED` is treated as a failed attempt.
+Prefer returning a newly created socket before it opens. If the factory returns an already-open socket, the client starts its configured ping and inactivity timers immediately. A successful automatic retry emits `reconnected`, but an earlier `open` event is not replayed. A socket returned in `CLOSING` or `CLOSED` is treated as a failed attempt.
 
 ## Heartbeats and inactivity
 
 There are two distinct heartbeat mechanisms:
 
 * Application-level heartbeat: `ping.data` is sent using the normal `send()` method, including JSON serialization of objects. Configure the payload and interval according to the server's protocol.
-* Protocol-level WebSocket control frame. Set `ping.pingFrame: true` to send a WebSocket ping frame using the transport's `ping()` method. The payload can be up to 125 bytes. String payloads are measured in UTF-8 bytes.
+* Protocol-level WebSocket control frame: set `ping.pingFrame: true` to send a WebSocket ping frame using the transport's `ping()` method. The payload can be up to 125 bytes (measured in UTF-8 bytes for strings). This limit does not apply to application-level heartbeat messages.
 
 To enable protocol-level ping/pong:
 
@@ -98,6 +101,17 @@ The inactivity timer starts when the connection opens and resets on incoming mes
 
 A connection establishment timeout emits `connectTimeout`, cancels the attempt and detaches the timed-out socket, so late events from it do not affect the replacement. Neither `timeout` nor `connectTimeout` enables automatic reconnects if `reconnect` is disabled.
 
+## Configuration limits
+
+The same validation rules apply to constructor options and runtime updates:
+
+* `reconnect.initialDelay`, `reconnect.maxDelay`, `ping.interval` and enabled `timeout` or `connectTimeout` values must be finite numbers between 1 and 2,147,483,647 ms, inclusive (Node.js's maximum supported timer delay).
+* `timeout` and `connectTimeout` can be disabled with `null` or a finite non-positive number. Disable automatic retries or heartbeats with `reconnect: null` or `ping: null`, respectively.
+* `reconnect.factor`, when supplied, must be a finite number of at least 1.
+* Protocol ping payloads cannot exceed 125 bytes. See [Heartbeats and inactivity](#heartbeats-and-inactivity).
+
+Out-of-range timer values, backoff factors and oversized protocol ping payloads throw a `RangeError`. Runtime updates are validated against the merged settings before they take effect, so a rejected validation leaves the existing settings and active timers unchanged.
+
 ## Runtime configuration
 
 `updateOptions(options)` changes selected connection-management options on the existing client. Unspecified options remain unchanged. Supported keys:
@@ -110,7 +124,9 @@ A connection establishment timeout emits `connectTimeout`, cancels the attempt a
 | `ping` | Merge heartbeat settings; `null` stops heartbeats |
 | `createWebSocket` | Replace the factory used for future attempts |
 
-A finite non-positive number or `null` disables either timeout. Timer durations and protocol ping payloads are validated before an update takes effect. Specify `ping.interval` when enabling heartbeats. Later heartbeat updates can omit it to keep the current interval. Updating `reconnect` with an object preserves an already scheduled retry and its delay; subsequent delays use the new settings. Features that were disabled at construction can be enabled later. Enabling reconnection on a disconnected client does not itself initiate a new connection; use `connect()`.
+Specify `ping.interval` when enabling heartbeats. Later heartbeat updates can omit it to keep the current interval. See [configuration limits](#configuration-limits) for option validation.
+
+Updating `reconnect` with an object preserves an already scheduled retry and its delay; the backoff calculation restarts with the updated settings for subsequent delays. Features that were disabled at construction can be enabled later. Enabling reconnection on a disconnected client does not itself initiate a new connection; use `connect()`.
 
 ```js
 ws.updateOptions({ ping: { interval: 15000, data: { type: 'ping' } } })

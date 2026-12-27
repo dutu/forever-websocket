@@ -13,8 +13,7 @@
     "prepublishOnly": "npm test"
   },
   "files": [
-    "src",
-    "CHANGELOG.md"
+    "src"
   ],
   "license": "MIT",
   "homepage": "https://github.com/dutu/forever-websocket",

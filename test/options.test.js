@@ -4,6 +4,75 @@ import { ForeverWebSocket } from 'forever-websocket'
 import { createPingFactory } from '../src/factories/ping.js'
 import { FakeSocket, delay } from './helpers/fakeSocket.js'
 
+test('constructor and runtime options reject unsafe timer values', () => {
+  const ws = new ForeverWebSocket('ws://x', { automaticOpen: false })
+  const unsafeDelays = [Infinity, -Infinity, NaN, 2 ** 31, 0.5, '100']
+  const assertInvalid = (options, property) => {
+    const error = { name: 'RangeError', message: new RegExp(`^${property.replaceAll('.', '\\.')}`) }
+    assert.throws(() => new ForeverWebSocket('ws://x', {
+      ...options,
+      createWebSocket: () => assert.fail('invalid options must be rejected before connecting'),
+    }), error)
+    assert.throws(() => ws.updateOptions(options), error)
+  }
+
+  for (const delay of unsafeDelays) {
+    assertInvalid({ reconnect: { initialDelay: delay } }, 'reconnect.initialDelay')
+    assertInvalid({ reconnect: { maxDelay: delay } }, 'reconnect.maxDelay')
+    assertInvalid({ timeout: delay }, 'timeout')
+    assertInvalid({ connectTimeout: delay }, 'connectTimeout')
+    assertInvalid({ ping: { interval: delay } }, 'ping.interval')
+  }
+
+  assertInvalid({ ping: {} }, 'ping.interval')
+  assertInvalid({ ping: { interval: 0 } }, 'ping.interval')
+  assertInvalid({ reconnect: { initialDelay: 0 } }, 'reconnect.initialDelay')
+  for (const factor of [0.5, NaN, Infinity, '2']) {
+    assertInvalid({ reconnect: { strategy: 'exponential', factor } }, 'reconnect.factor')
+  }
+})
+
+test('timer boundaries and timeout disabling work with null-prototype runtime options', () => {
+  const maxDelay = 2 ** 31 - 1
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    timeout: maxDelay,
+    connectTimeout: 1,
+    reconnect: { initialDelay: 1, maxDelay, factor: 1 },
+    ping: { interval: maxDelay },
+  })
+
+  assert.doesNotThrow(() => ws.updateOptions({
+    __proto__: null,
+    reconnect: { maxDelay },
+    timeout: 0,
+    connectTimeout: -1,
+    ping: { interval: 1 },
+  }))
+})
+
+test('an invalid runtime update leaves running timers intact', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const socket = new FakeSocket()
+  const ws = new ForeverWebSocket('ws://x', {
+    automaticOpen: false,
+    reconnect: null,
+    timeout: 30,
+    ping: { interval: 10, data: 'heartbeat' },
+    createWebSocket: () => socket,
+  })
+  t.after(() => ws.close())
+  await ws.connect()
+  socket.simulateOpen()
+
+  assert.throws(() => ws.updateOptions({ timeout: null, ping: { interval: Infinity } }), /ping\.interval/)
+
+  t.mock.timers.tick(10)
+  assert.deepEqual(socket.sentMessages, ['heartbeat'])
+  t.mock.timers.tick(20)
+  assert.equal(socket.terminatedCount, 1)
+})
+
 test('updateOptions({ timeout }) enables the timeout on an instance which had none', async () => {
   let socket
   const ws = new ForeverWebSocket('ws://x', {

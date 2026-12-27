@@ -164,6 +164,7 @@ test('negotiates a WebSocket subprotocol during the real handshake', { timeout: 
 })
 
 test('exchanges ping and pong frames with a real server', { timeout: 5000 }, async (t) => {
+  const heartbeat = 'é'.repeat(62) + 'a'
   const connected = Promise.withResolvers()
   const firstPing = Promise.withResolvers()
   const firstPong = Promise.withResolvers()
@@ -180,7 +181,7 @@ test('exchanges ping and pong frames with a real server', { timeout: 5000 }, asy
   client = new ForeverWebSocket(websocketUrl(server), {
     automaticOpen: false,
     reconnect: null,
-    ping: { interval: 25, data: 'keepalive', pingFrame: true },
+    ping: { interval: 25, data: heartbeat, pingFrame: true },
   })
   client.on('pong', (data) => firstPong.resolve(data))
   const open = eventOnce(client, 'open')
@@ -189,8 +190,8 @@ test('exchanges ping and pong frames with a real server', { timeout: 5000 }, asy
   const peer = await connected.promise
 
   const [pingData, pongData] = await Promise.all([firstPing.promise, firstPong.promise])
-  assert.equal(pingData.toString(), 'keepalive')
-  assert.equal(pongData.toString(), 'keepalive')
+  assert.equal(pingData.toString(), heartbeat)
+  assert.equal(pongData.toString(), heartbeat)
 
   const serverPong = eventOnce(peer, 'pong')
   peer.ping('server-probe')

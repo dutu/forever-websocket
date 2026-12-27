@@ -79,7 +79,7 @@ Prefer returning a newly created socket before it opens. If the factory returns 
 There are two distinct heartbeat mechanisms:
 
 * Application-level heartbeat: `ping.data` is sent using the normal `send()` method, including JSON serialization of objects. Configure the payload and interval according to the server's protocol.
-* Protocol-level WebSocket control frame. Set `ping.pingFrame: true` to send a WebSocket ping frame using the transport's `ping()` method.
+* Protocol-level WebSocket control frame. Set `ping.pingFrame: true` to send a WebSocket ping frame using the transport's `ping()` method. The payload can be up to 125 bytes. String payloads are measured in UTF-8 bytes.
 
 To enable protocol-level ping/pong:
 
@@ -110,7 +110,7 @@ A connection establishment timeout emits `connectTimeout`, cancels the attempt a
 | `ping` | Merge heartbeat settings; `null` stops heartbeats |
 | `createWebSocket` | Replace the factory used for future attempts |
 
-A non-positive value or `null` disables either timeout. Updating `reconnect` with an object preserves an already scheduled retry and its delay; subsequent delays use the new settings. Features that were disabled at construction can be enabled later. Enabling reconnection on a disconnected client does not itself initiate a new connection; use `connect()`.
+A finite non-positive number or `null` disables either timeout. Timer durations and protocol ping payloads are validated before an update takes effect. Specify `ping.interval` when enabling heartbeats. Later heartbeat updates can omit it to keep the current interval. Updating `reconnect` with an object preserves an already scheduled retry and its delay; subsequent delays use the new settings. Features that were disabled at construction can be enabled later. Enabling reconnection on a disconnected client does not itself initiate a new connection; use `connect()`.
 
 ```js
 ws.updateOptions({ ping: { interval: 15000, data: { type: 'ping' } } })

@@ -108,6 +108,8 @@ This stops automatic reconnection. Call `connect()` to start again. Use `refresh
 
 All durations are in milliseconds. Reconnection is enabled by default; timeouts and heartbeats are opt-in.
 
+Active timers accept finite numbers from 1 through 2,147,483,647 ms. `timeout` and `connectTimeout` also accept `null` or a finite non-positive number to disable the timer. These rules apply at construction and when updating options.
+
 | Option | Description | Default |
 | --- | --- | --- |
 | `automaticOpen` | Start connecting on construction | `true` |
@@ -126,7 +128,7 @@ Additional constructor options are passed to the default transport as [`ws` clie
 | `strategy` | `'fibonacci'` or `'exponential'` backoff | `'fibonacci'` |
 | `initialDelay` | Initial retry delay | `50` |
 | `maxDelay` | Maximum retry delay | `10000` |
-| `factor` | Delay multiplier for exponential backoff | `1.5` |
+| `factor` | Finite delay multiplier of at least 1 for exponential backoff | `1.5` |
 | `randomizeDelay` | Apply up to 20% jitter without exceeding `maxDelay` | `true` |
 
 The backoff resets after a successful connection. Retries continue until a connection succeeds or reconnection is stopped or disabled. Use `reconnect: null` for a single connection attempt.
@@ -151,7 +153,7 @@ Use a heartbeat payload recognized by your server. Heartbeats only run while the
 | `ping` option | Description | Default |
 | --- | --- | --- |
 | `interval` | Time between heartbeats; specify when enabling ping | None |
-| `data` | Payload to send | None |
+| `data` | Payload to send, up to 125 bytes for a protocol ping | None |
 | `pingFrame` | Send a WebSocket protocol ping frame | `false` |
 | `mask` | Optional masking flag for protocol ping frames | Transport default |
 
@@ -181,7 +183,7 @@ ws.updateOptions({
 })
 ```
 
-Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats; a non-positive timeout also disables the corresponding timer. See [runtime configuration](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#runtime-configuration) for details.
+Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats. See [runtime configuration](ADVANCED_USAGE.md#runtime-configuration) for details.
 
 ## Event listeners
 

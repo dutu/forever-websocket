@@ -64,6 +64,22 @@ test('ping.frame is still accepted as an alias', async () => {
   assert.ok(socket().pingCount > 0)
 })
 
+test('configured protocol ping payloads must fit in 125 bytes', () => {
+  const textAtLimit = 'é'.repeat(62) + 'a'
+  const textOverLimit = 'é'.repeat(63)
+  const buffer = new ArrayBuffer(256)
+  for (const data of [textOverLimit, Buffer.alloc(126), new Uint16Array(buffer, 2, 63), new Blob([buffer])]) {
+    assert.throws(() => createInstance({ ping: { interval: 10, data, frame: true } }), /125 bytes/)
+  }
+
+  const { ws } = createInstance({ ping: { interval: 10, data: textOverLimit, frame: true, pingFrame: false } })
+  assert.throws(() => ws.updateOptions({ ping: { pingFrame: true } }), /125 bytes/)
+  ws.updateOptions({ ping: { pingFrame: true, data: textAtLimit } })
+  assert.throws(() => ws.updateOptions({ ping: { data: textOverLimit } }), /125 bytes/)
+  ws.updateOptions({ ping: { data: new DataView(buffer, 2, 125) } })
+  ws.updateOptions({ ping: { data: undefined } })
+})
+
 test('inbound ping frames reset the inactivity timeout', async () => {
   const { ws, socket } = createInstance({ timeout: 40 })
   let timeouts = 0

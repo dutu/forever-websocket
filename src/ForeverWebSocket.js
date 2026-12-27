@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { isObject } from './utils/isObject.js'
+import { validateOptions } from './utils/validateOptions.js'
 import { createReconnectFactory } from './factories/reconnect.js'
 import { createPingFactory } from './factories/ping.js'
 import { createTimeoutFactory } from './factories/timeout.js'
@@ -8,6 +9,7 @@ import { createConnectTimeoutFactory } from './factories/connectTimeout.js'
 
 const eventHandlerNames = ['onopen', 'onmessage', 'onerror', 'onclose']
 const webSocketStyle = Symbol('WebSocket-style listener')
+const runtimeOptionNames = ['reconnect', 'timeout', 'connectTimeout', 'ping', 'createWebSocket']
 
 /**
  * This class represents a reconnecting WebSocket client. It extends the EventEmitter.
@@ -17,7 +19,7 @@ const webSocketStyle = Symbol('WebSocket-style listener')
  */
 export class ForeverWebSocket extends EventEmitter {
 // Property names for `options`
-  #optionsExtendedPropertyNames = ['automaticOpen', 'reconnect', 'timeout', 'ping', 'createWebSocket', 'connectTimeout']
+  #optionsExtendedPropertyNames = ['automaticOpen', ...runtimeOptionNames]
   // stores constructor parameter - the URL to which to connect
   #address
   // stores constructor parameter - the URL to which to connect#address
@@ -89,6 +91,7 @@ export class ForeverWebSocket extends EventEmitter {
   constructor(address, protocol, options) {
     super()
     this.#initializeClassParameters(address, protocol, options)
+    validateOptions(this.#optionsExtended)
     this.#replicateWebSocketProperties()
     this.#setupReconnectManager()
     this.#setupPingManager()
@@ -314,7 +317,7 @@ export class ForeverWebSocket extends EventEmitter {
    *
    * Features which were not configured at construction are created on demand. Passing `null` disables
    * a feature at runtime: it stops and removes the corresponding manager. For `timeout` and
-   * `connectTimeout` a non-positive value has the same effect as `null`.
+   * `connectTimeout` a finite non-positive value has the same effect as `null`.
    *
    * @param {object} [options] - An optional object containing configuration options. This includes both standard WebSocket options and extended options for reconnection, ping, and timeout management.
    *
@@ -329,65 +332,68 @@ export class ForeverWebSocket extends EventEmitter {
       return
     }
 
-    if (options.hasOwnProperty('reconnect')) {
-      if (options.reconnect === null) {
+    const updates = {}
+    for (const name of runtimeOptionNames) {
+      if (Object.hasOwn(options, name)) updates[name] = options[name]
+    }
+    for (const name of ['reconnect', 'ping']) {
+      if (Object.hasOwn(updates, name) && updates[name] !== null) {
+        updates[name] = { ...this.#optionsExtended[name], ...updates[name] }
+      }
+    }
+    validateOptions(updates)
+
+    if (Object.hasOwn(updates, 'reconnect')) {
+      if (updates.reconnect === null) {
         this.#disposeReconnectManager()
         this.#optionsExtended.reconnect = null
       } else {
-        const reconnectOptions = {
-          ...(isObject(this.#optionsExtended.reconnect) ? this.#optionsExtended.reconnect : {}),
-          ...options.reconnect,
-        }
-        this.#optionsExtended.reconnect = reconnectOptions
-        this.#ensureReconnectManager().update(reconnectOptions)
+        this.#optionsExtended.reconnect = updates.reconnect
+        this.#ensureReconnectManager().update(updates.reconnect)
       }
     }
 
-    if (options.hasOwnProperty('timeout')) {
-      if (!(options.timeout > 0)) {
+    if (Object.hasOwn(updates, 'timeout')) {
+      if (!(updates.timeout > 0)) {
         this.#disposeTimeoutManager()
         this.#optionsExtended.timeout = null
       } else {
-        this.#optionsExtended.timeout = options.timeout
-        this.#ensureTimeoutManager().update({ timeout: options.timeout })
+        this.#optionsExtended.timeout = updates.timeout
+        this.#ensureTimeoutManager().update({ timeout: updates.timeout })
         if (this.#isWebSocketOpen()) {
           this.#timeoutManager.start()
         }
       }
     }
 
-    if (options.hasOwnProperty('connectTimeout')) {
-      if (!(options.connectTimeout > 0)) {
+    if (Object.hasOwn(updates, 'connectTimeout')) {
+      if (!(updates.connectTimeout > 0)) {
         this.#disposeConnectTimeoutManager()
         this.#optionsExtended.connectTimeout = null
       } else {
-        this.#optionsExtended.connectTimeout = options.connectTimeout
-        this.#ensureConnectTimeoutManager().update({ timeout: options.connectTimeout })
+        this.#optionsExtended.connectTimeout = updates.connectTimeout
+        this.#ensureConnectTimeoutManager().update({ timeout: updates.connectTimeout })
         if (this.#pendingConnect || this.ws?.readyState === WebSocket.CONNECTING) {
           this.#connectTimeoutManager.start()
         }
       }
     }
 
-    if (options.hasOwnProperty('ping')) {
-      if (options.ping === null) {
+    if (Object.hasOwn(updates, 'ping')) {
+      if (updates.ping === null) {
         this.#disposePingManager()
         this.#optionsExtended.ping = null
       } else {
-        const pingOptions = {
-          ...(isObject(this.#optionsExtended.ping) ? this.#optionsExtended.ping : {}),
-          ...options.ping,
-        }
-        this.#optionsExtended.ping = pingOptions
-        this.#ensurePingManager().update({ interval: pingOptions.interval })
+        this.#optionsExtended.ping = updates.ping
+        this.#ensurePingManager().update({ interval: updates.ping.interval })
         if (this.#isWebSocketOpen()) {
           this.#pingManager.start()
         }
       }
     }
 
-    if (options.hasOwnProperty('createWebSocket')) {
-      this.#optionsExtended.createWebSocket = options.createWebSocket
+    if (Object.hasOwn(updates, 'createWebSocket')) {
+      this.#optionsExtended.createWebSocket = updates.createWebSocket
     }
   }
 
@@ -541,18 +547,15 @@ export class ForeverWebSocket extends EventEmitter {
 
     // Parse and assign options to two categories: WebSocket native options and extended (ForeverWebSocket) options.
     Object.keys(allOptions).forEach((key) => {
+      const value = allOptions[key]
       if (this.#optionsExtendedPropertyNames.includes(key)) {
-        if (isObject(allOptions[key]) && isObject(this.#optionsExtended[key])) {
-          // if key value is an object, keep default values if not specified in parameter `options`
-          this.#optionsExtended[key] = { ...this.#optionsExtended[key], ...allOptions[key] }
-        } else {
-          // else store the specified value
-          this.#optionsExtended[key] = allOptions[key]
-        }
+        this.#optionsExtended[key] = (key === 'reconnect' || key === 'ping') && isObject(value)
+          ? { ...value }
+          : value
       } else {
         // For standard WebSocket options, initialize the storage object if it hasn't been already, then store the options.
         this.#optionsWebSocket ??= {}
-        this.#optionsWebSocket[key] = allOptions[key]
+        this.#optionsWebSocket[key] = value
       }
     })
   }
@@ -699,7 +702,7 @@ export class ForeverWebSocket extends EventEmitter {
    */
   #setupTimeoutManager() {
     // Create timeout manager if needed
-    if (this.#optionsExtended.hasOwnProperty('timeout') && this.#optionsExtended.timeout > 0) {
+    if (this.#optionsExtended.timeout > 0) {
       this.#ensureTimeoutManager()
     }
   }

@@ -29,8 +29,7 @@ Integration tests use local servers; no external WebSocket endpoint or API crede
 
 ```text
 src/
-  index.js                 Public exports
-  ForeverWebSocket.js      Connection lifecycle and public API
+  ForeverWebSocket.js      Package entry point and connection lifecycle
   factories/               Reconnect, ping and timeout managers
   utils/                   Small helpers
 test/                      Unit and integration tests

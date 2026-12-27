@@ -4,7 +4,7 @@
   "description": "A lightweight, reconnecting WebSocket client for Node.js, with configurable backoff, heartbeats, connection timeouts and inactivity detection.",
   "type": "module",
   "exports": {
-    ".": "./src/index.js",
+    ".": "./src/ForeverWebSocket.js",
     "./package.json": "./package.json"
   },
   "scripts": {

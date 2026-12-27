@@ -122,7 +122,11 @@ Constructor-only options such as the subprotocol and default transport headers a
 
 ## Event listeners
 
-Use function listeners with the EventEmitter methods. Transport events use the native `ws` arguments, and client lifecycle events use the positional arguments described in the [README](README.md#events).
+### EventEmitter callbacks
+
+Use `on()` (or its alias `addListener()`) for persistent listeners and `once()` for one-shot listeners. Both APIs accept functions. The [README](README.md#eventemitter-api-recommended) lists the supported listener-management and inspection methods.
+
+Transport callbacks receive the native `ws` arguments, rather than a WebSocket event object. For example, text messages are typically delivered as a Buffer, with `isBinary` set to `false`:
 
 ```js
 ws.on('message', (data, isBinary) => {
@@ -130,7 +134,13 @@ ws.on('message', (data, isBinary) => {
 })
 ```
 
-`addEventListener(eventName, listener[, { once }])` takes a function and an optional `once` flag. For `open`, `message`, `error` and `close` emitted by the transport, the function receives a `ws` event object. The `onopen`, `onmessage`, `onerror` and `onclose` properties receive the same event objects. Use `on()` for client lifecycle events and factory errors.
+Connection-management events (such as `delay`, `reconnected` and `timeout`) are emitted on the client, with the positional arguments in the [README](README.md#connection-management-events). A factory failure also emits `error` on the client with an Error rather than a WebSocket event object.
+
+For a regular function callback, `this` is the underlying transport when it emits the event, and the `ForeverWebSocket` instance when the client emits the event. Use the client reference for reconnection-aware operations, not the callback's `this`.
+
+### WebSocket-style callbacks
+
+For `open`, `message`, `error` and `close` emitted by the transport, `addEventListener()` delivers a `ws` event object. For example, a message event exposes `event.data`, a close event exposes `event.code`, `event.reason` and `event.wasClean`, and an error event exposes `event.error` and `event.message`.
 
 ```js
 ws.addEventListener('message', (event) => {
@@ -138,11 +148,46 @@ ws.addEventListener('message', (event) => {
 }, { once: true })
 ```
 
-Listeners persist across replacement sockets. A one-shot listener registered with `once()` or `{ once: true }` is removed before its first invocation. `on()` adds a new registration on every call, and `off(eventName, listener)` removes one matching registration. `addEventListener()` keeps one registration per event and callback. Remove that registration with `removeEventListener(eventName, listener)`.
+The optional `{ once: true }` removes the registration before its first invocation. Without it, the listener remains registered until removed. Only function callbacks and the `once` option are supported; there is no `handleEvent()`, `capture`, `passive` or `signal` support. This is a convenience API for Node.js, not a browser EventTarget implementation.
 
-Replacing the socket inside a listener lets the current event finish dispatching on the original socket. Cleanup detaches the listeners so subsequent events from that socket are no longer delivered.
+The `onopen`, `onmessage`, `onerror` and `onclose` properties receive the same transport event objects. They each hold one function and are preserved across replacement sockets. Assign `null` to clear a property. Use `on()` instead for client lifecycle events, factory errors and other `ws` events.
 
-`listeners(eventName)` returns the registered callback functions. `removeAllListeners([eventName])` removes application registrations for an event or for all events when the name is omitted. Internal lifecycle handlers stay active. Assign `null` to event handler properties to clear them.
+### Listener lifetime and removal
+
+All listeners registered through the supported listener APIs are retained across reconnects until removed. A one-shot registration is removed before its first invocation, whether the event is emitted by the client or its transport.
+
+* `on()` and `addListener()` create a new registration each time, including for the same callback. `once()` also creates a separate registration.
+* `off(eventName, listener)` and `removeListener(eventName, listener)` remove the most recent matching registration; this can also remove a WebSocket-style registration. Omitting the listener removes all client registrations for that event.
+* `addEventListener()` keeps one WebSocket-style registration per event and callback, even if called again with a different `once` option.
+* `removeEventListener(eventName, listener)` removes only the matching WebSocket-style registration.
+* `removeAllListeners([eventName])` removes client listener registrations for one event or for all events if omitted, without stopping internal connection management. It does not clear event handler properties or listeners independently registered on `ws.ws`.
+
+To remove a specific registration, keep a reference to the original callback:
+
+```js
+const onMessage = (data) => console.log(data.toString())
+
+ws.on('message', onMessage)
+ws.off('message', onMessage)
+```
+
+### Other EventEmitter methods
+
+The client inherits from Node.js EventEmitter but does not proxy every inherited method to its transport.
+
+| Method | Scope and behaviour |
+| --- | --- |
+| `listeners(eventName)` | Returns the original callback functions registered on the client, including pending one-shot and WebSocket-style registrations |
+| `listenerCount(eventName[, listener])` | Counts matching client registrations; duplicate registrations count separately |
+| `eventNames()` | Returns names of events with client listeners |
+| `emit(eventName, ...args)` | Emits synchronously on the client only; useful for application-defined events, not for sending messages or simulating transport state |
+| `prependListener()`, `prependOnceListener()` | Inherited methods that register on the client only; they are not attached to the transport, including after reconnects. Do not use them to listen for socket events |
+| `setMaxListeners()`, `getMaxListeners()` | Apply to the client emitter, not the underlying transport |
+| `rawListeners(eventName)` | Exposes internal registration wrappers; use `listeners()` for application callbacks |
+
+The listener inspection methods describe the client registry, not the underlying socket's complete listener list. They do not include internal transport handlers, separately assigned event handler properties or listeners registered directly on the socket.
+
+Node.js `newListener` and `removeListener` notifications concern registrations on the client itself. An explicit `emit()` uses the arguments supplied by the caller and does not create WebSocket event objects. Unlike the native EventEmitter, emitting `error` on the client with no registered error listener returns `false` rather than throwing. User callback exceptions can still propagate.
 
 ## Errors and application recovery
 

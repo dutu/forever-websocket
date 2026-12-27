@@ -20,7 +20,7 @@ npm run test:package
 ```
 
 * `npm ci` installs the locked dependencies without changing the lockfile.
-* `npm test` runs the unit and integration test suite. Tests use simulated Node.js transports and real local `ws` client/server connections.
+* `npm test` runs the unit and integration test suite. Tests use simulated Node.js transports and real local `ws` client/server connections. Listener tests cover registration, removal and one-shot behavior across reconnects.
 * `npm run test:package` inspects the npm distribution, installs its tarball in a temporary project and verifies the ESM and CommonJS exports.
 
 Integration tests use local servers; no external WebSocket endpoint or API credentials are required. Dependency installation and package verification may require npm registry access.
@@ -51,4 +51,4 @@ Run all local checks before publishing, and inspect the package contents:
 npm pack --dry-run
 ```
 
-Only the runtime source and npm's standard package metadata and documentation files are distributed. `npm publish` runs the source tests through `prepublishOnly`; run `npm run test:package` separately beforehand. No build artifacts or development-specific loaders are required.
+The npm package includes the runtime source, README, changelog, license and package metadata. The advanced usage and development guides remain in the GitHub repository. `npm publish` runs the source tests through `prepublishOnly`; run `npm run test:package` separately beforehand. No build artifacts or development-specific loaders are required.

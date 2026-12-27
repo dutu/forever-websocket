@@ -10,6 +10,7 @@ A lightweight, reconnecting WebSocket client for Node.js, with configurable back
 * [Quick start](#quick-start)
 * [Configuration](#configuration)
 * [Methods](#methods)
+* [Event listeners](#event-listeners)
 * [Events](#events)
 * [Node.js transport](#nodejs-transport)
 * [Migrating to v2](#migrating-to-v2)
@@ -154,7 +155,7 @@ Use a heartbeat payload recognized by your server. Heartbeats only run while the
 | `pingFrame` | Send a WebSocket protocol ping frame | `false` |
 | `mask` | Optional masking flag for protocol ping frames | Transport default |
 
-`frame` is accepted as an alias for `pingFrame`. See [Advanced usage](ADVANCED_USAGE.md#heartbeats-and-inactivity) for protocol-level heartbeat behavior.
+`frame` is accepted as an alias for `pingFrame`. See [Advanced usage](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#heartbeats-and-inactivity) for protocol-level heartbeat behavior.
 
 ## Methods
 
@@ -171,14 +172,6 @@ The client forwards the public transport properties and methods listed under [No
 
 `readyState` reflects the current transport's state, or is `undefined` if there is no socket. `send()` does not queue messages when offline. Call it only when the connection is open.
 
-### Event listeners
-
-Use `on(eventName, listener)`, `once(eventName, listener)` and `off(eventName, listener)` with callback functions. `addListener()` and `removeListener()` are aliases of `on()` and `off()`. Use `listeners(eventName)` to list registered callbacks and `removeAllListeners([eventName])` to remove application listeners. Internal connection handlers stay active.
-
-Use `addEventListener(eventName, listener[, { once }])` and `removeEventListener(eventName, listener)` for the WebSocket-style API. Transport callbacks registered this way receive `ws` event objects.
-
-Listeners persist across reconnects; one-shot listeners persist only until invoked. The `onopen`, `onmessage`, `onerror` and `onclose` properties and the `binaryType` setting also carry over to replacement sockets. See [advanced event handling](ADVANCED_USAGE.md#event-listeners) for callback arguments and listener options.
-
 ### Update options at runtime
 
 ```js
@@ -188,11 +181,69 @@ ws.updateOptions({
 })
 ```
 
-Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats; a non-positive timeout also disables the corresponding timer. See [runtime configuration](ADVANCED_USAGE.md#runtime-configuration) for details.
+Supported keys are `reconnect`, `timeout`, `connectTimeout`, `ping` and `createWebSocket`. Passing `null` disables reconnection, timeouts or heartbeats; a non-positive timeout also disables the corresponding timer. See [runtime configuration](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#runtime-configuration) for details.
+
+## Event listeners
+
+### EventEmitter API (recommended)
+
+`ForeverWebSocket` extends Node.js `EventEmitter`. Use the following methods to manage function listeners on the client rather than registering them directly on the underlying socket.
+
+| Method | Description |
+| --- | --- |
+| `on(eventName, listener)` | Register a listener that persists across reconnects |
+| `once(eventName, listener)` | Register a listener that runs at most once, even across reconnects |
+| `off(eventName, listener)` | Remove the last matching registration |
+| `addListener(eventName, listener)` | Alias of `on()` |
+| `removeListener(eventName, listener)` | Alias of `off()` |
+| `removeAllListeners([eventName])` | Remove client listener registrations for one event or all events |
+| `listeners(eventName)` | Return the registered callback functions |
+| `listenerCount(eventName[, listener])` | Count client listener registrations |
+| `eventNames()` | List events with listeners registered on the client |
+
+Listeners registered through `on()`, `once()` and `addListener()` are automatically attached to each replacement socket for transport events. Removed listeners are not attached again. Removing all listeners does not remove internal connection handlers, listeners added directly to the transport or event handler properties.
+
+The full inherited EventEmitter API is **not** forwarded to the socket. In particular, `prependListener()` and `prependOnceListener()` register listeners on the client only and must not be used to subscribe to transport events. `emit()` emits locally on the client, not on the transport or over the network. The [advanced event handling guide](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#other-eventemitter-methods) explains this distinction.
+
+### WebSocket-style API
+
+For the transport's `open`, `message`, `error` and `close` events, you can alternatively use:
+
+* `addEventListener(eventName, listener[, { once }])` — register a function receiving a WebSocket event object. Pass `{ once: true }` to invoke it at most once.
+* `removeEventListener(eventName, listener)` — remove the matching WebSocket-style registration.
+
+For example, to receive just the first message, even if a reconnect occurs before it arrives:
+
+```js
+ws.addEventListener('message', (event) => {
+  console.log(event.data)
+}, { once: true })
+```
+
+Only the `once` option is supported. Use the EventEmitter API for other transport events, connection-management events and factory errors.
+
+The `onopen`, `onmessage`, `onerror` and `onclose` properties also accept function callbacks and persist across reconnects. Assign `null` to clear them. The `binaryType` setting is preserved as well.
 
 ## Events
 
-Standard transport events (`open`, `message`, `error` and `close`) are delivered with the underlying transport's arguments. The client also emits the following events, which can be handled with `on()` or `once()`.
+### Transport events
+
+With `on()` or `once()`, transport events use the native [`ws` event arguments](https://github.com/websockets/ws/blob/master/doc/ws.md#class-websocket).
+
+| Event | Listener arguments | When emitted |
+| --- | --- | --- |
+| `open` | None | A connection opens |
+| `message` | `data`, `isBinary` | A message arrives |
+| `error` | `error` | A transport error occurs; factory failures can also emit this event on the client |
+| `close` | `code`, `reason` | The current transport emits a close event |
+| `ping` | `data` | A protocol ping frame arrives |
+| `pong` | `data` | A protocol pong frame arrives |
+
+Other native `ws` events can also be handled using `on()` or `once()`. Incoming message data is not automatically decoded or parsed as JSON. For text messages, use `data.toString()`. The `close` reason is a Buffer. For timeouts, listen to the dedicated events below; a timeout may release the socket before its `close` event is delivered.
+
+### Connection-management events
+
+Handle the following client events using `on()` or `once()`.
 
 | Event | Arguments | When emitted |
 | --- | --- | --- |
@@ -208,7 +259,7 @@ Retry numbers start at `1`. `lastConnectedMts` is the timestamp of the last succ
 
 The client uses [`ws`](https://github.com/websockets/ws/blob/master/doc/ws.md) directly. It exposes `ping()`, `pong()`, `pause()`, `resume()`, `binaryType`, `bufferedAmount`, `extensions`, `isPaused`, `protocol`, `readyState`, `url`, the ready-state constants and the four WebSocket event handler properties. The active transport is accessible through `ws.ws`.
 
-A custom factory can return a `ws` instance or a compatible Node.js transport. See [the transport requirements](ADVANCED_USAGE.md#custom-websocket-factories).
+A custom factory can return a `ws` instance or a compatible Node.js transport. See [the transport requirements](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md#custom-websocket-factories).
 
 ## Migrating to v2
 
@@ -217,11 +268,11 @@ A custom factory can return a `ws` instance or a compatible Node.js transport. S
 
 ## Advanced usage
 
-See [ADVANCED_USAGE.md](ADVANCED_USAGE.md) for custom WebSocket factories, reconnect lifecycle details, event handling, timeouts and transport options.
+See [ADVANCED_USAGE.md](https://github.com/dutu/forever-websocket/blob/master/ADVANCED_USAGE.md) for custom WebSocket factories, reconnect lifecycle details, event handling, timeouts and transport options.
 
 ## Development
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for development setup, tests, package verification and CI.
+See [DEVELOPMENT.md](https://github.com/dutu/forever-websocket/blob/master/DEVELOPMENT.md) for development setup, tests, package verification and CI.
 
 ## License
 

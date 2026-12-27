@@ -22,7 +22,7 @@ export class ForeverWebSocket extends EventEmitter {
   #optionsExtendedPropertyNames = ['automaticOpen', ...runtimeOptionNames]
   // stores constructor parameter - the URL to which to connect
   #address
-  // stores constructor parameter - the URL to which to connect#address
+  // stores constructor parameter - the optional subprotocol(s)
   #protocol
   #optionsExtended = {
     automaticOpen: true,
